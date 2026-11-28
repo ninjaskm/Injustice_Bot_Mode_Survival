@@ -146,12 +146,22 @@ class Brain(
     private fun rouletteExpected(): Boolean = now() < rouletteExpectedUntil
     /** Indícios fortes suficientes para reconhecer a tela da roleta sem depender de uma expectativa anterior. */
     private fun rouletteScreenRecognized(s: Screen): Boolean =
-        s.has("PARTIDA", yMax = 0.12f) || s.has("GIRE") || s.has("SORTEAR") ||
+        s.has("GIRE") || s.has("SORTEAR") ||
             (s.has("RODA", yMax = 0.35f) && s.hasAny("RECOMPENSAS", "PARTIDA"))
 
     /** A tela pode cortar o título; estes indícios fracos só valem dentro do fluxo armado por LUTAR/REPETIR. */
     private fun roulettePartialCue(s: Screen): Boolean =
-        s.hasAny("GIRE", "SORTEAR", "RODA", "RECOMPENSAS") || s.has("PARTIDA", yMax = 0.25f)
+        s.hasAny("GIRE", "SORTEAR", "RODA")
+
+    /** O botão ou o cabeçalho do lobby têm prioridade sobre palavras genéricas como PARTIDA/RECOMPENSAS. */
+    private fun survivalLobbyCue(s: Screen): Boolean =
+        s.find("LUTAR", 0.45f, 0.78f, 0.30f, 0.65f) != null ||
+            s.find("REPETIR", 0.45f, 0.78f, 0.30f, 0.65f) != null ||
+            (s.has("SOBREVIVENTE", yMax = 0.18f) && s.has("EQUIPE", yMin = 0.65f))
+
+    /** Recuperação para o lobby mostrado atrás do painel: o texto do botão pode ficar coberto/perder o OCR. */
+    private fun survivalLobbyCue(s: Screen, bmp: Bitmap): Boolean =
+        survivalLobbyCue(s) || (s.has("SOBREVIVENTE", yMax = 0.18f) && ringVisible(bmp))
 
     /** O título pode vir cortado; confirma o disco visual só no fluxo que começou ao tocar LUTAR/REPETIR. */
     private fun rouletteVisualCue(bmp: Bitmap): Boolean {
@@ -409,7 +419,8 @@ class Brain(
         val separate = top.asSequence()
             .filter {
                 it.text.all(Char::isDigit) && it.text.length <= 3 && it.cy in (title.cy - 0.06f)..(title.cy + 0.06f) &&
-                    it.cx >= titleRight - 0.015f && it.cx <= titleRight + 0.12f
+                    it.cx >= titleRight - 0.015f && it.cx <= titleRight + 0.07f &&
+                    kotlin.math.abs(it.cy - title.cy) <= 0.035f
             }
             .mapNotNull { it.text.toIntOrNull() }
             .firstOrNull { it in 1..999 }
@@ -542,13 +553,14 @@ class Brain(
                     guardOff()
                 }
             }
-            receber != null && equipe != null -> lobby(bmp, g, lutar, receber, fightNumber)
+            survivalLobbyCue(s, bmp) || receber != null && equipe != null ->
+                lobby(bmp, g, lutar, receber, fightNumber)
             sobrev != null && s.hasAny("BATALHA", "COLECAO", "LOJA") -> {
                 enter(Sc.HOME)
                 if (stopAfter) { say("Ciclo terminado."); paused = true }
                 else { guardOn(); tapW(g, sobrev, bmp); delay(100) }
             }
-            !guarded && receber == null && rouletteScreenRecognized(s) -> {
+            !guarded && receber == null && !survivalLobbyCue(s, bmp) && rouletteScreenRecognized(s) -> {
                 spinWheel(bmp, g, RoulettePermit.SCREEN_RECOGNIZED)
             }
             s.has("CRIE SUA EQUIPE") -> {
@@ -558,7 +570,7 @@ class Brain(
                 if (probe) {
                     // Na saída da luta, o OCR geral pode não ler o texto cortado da roleta. Consulta a faixa do topo
                     // em alta frequência enquanto essa transição estiver armada; sem confirmação, não faz gesto algum.
-                    if (rouletteExpected() && !guarded && receber == null) {
+                    if (rouletteExpected() && !guarded && receber == null && !survivalLobbyCue(s, bmp)) {
                         val top = text.read(bmp, 0.15f, 0f, 0.85f, 0.32f)
                         if (roulettePartialCue(top) || roulettePartialCue(s) || rouletteVisualCue(bmp)) {
                             spinWheel(bmp, g, RoulettePermit.LUTAR_PREINIT)
@@ -571,7 +583,7 @@ class Brain(
                     coringa(bmp, g, s)
                 } else {
                     // A leitura da faixa superior para roleta só roda se LUTAR/REPETIR armou esse fluxo.
-                    val top = if (rouletteExpected() && !guarded && receber == null)
+                    val top = if (rouletteExpected() && !guarded && receber == null && !survivalLobbyCue(s, bmp))
                         text.read(bmp, 0.15f, 0f, 0.85f, 0.32f) else null
                     if (top != null && (roulettePartialCue(top) || roulettePartialCue(s) || rouletteVisualCue(bmp))) {
                         spinWheel(bmp, g, RoulettePermit.LUTAR_PREINIT)
@@ -631,7 +643,8 @@ class Brain(
         } ?: false
         val stillWheel = afterFirst?.let { b ->
             val freshText = text.read(b)
-            rouletteScreenRecognized(freshText) || roulettePartialCue(freshText) || rouletteVisualCue(b)
+            !survivalLobbyCue(freshText) &&
+                (rouletteScreenRecognized(freshText) || roulettePartialCue(freshText) || rouletteVisualCue(b))
         } ?: false
         val second = if (inCombat || !stillWheel) false else spinSwipe(afterFirst!!, g)
         val ok = first || second
@@ -737,7 +750,7 @@ class Brain(
         bmp: Bitmap,
         g: BotAccessibilityService,
         lutarTxt: Word?,
-        receber: Word,
+        receber: Word?,
         fightNumber: Int?,
     ) {
         // VALIDADORES DE TIME MORTO (dois, independentes): o X vermelho no botão central e a caveira+X nas 3 cartas.
@@ -748,8 +761,10 @@ class Brain(
         val xDead = xBtn || xCards
         // Os DOIS sinais juntos são prova forte: nesse caso um "LUTAR"/"REPETIR" lido pelo OCR é engano (ex.: texto de outra região).
         val strongDead = xBtn && xCards
+        // O anel vermelho é evidência positiva do botão repetível. Um X vermelho isolado pode vir do brilho do
+        // próprio anel; só o par de validadores de derrota veta o fallback visual.
         val lutar: Word? = if (strongDead) null
-            else lutarTxt ?: if (!xDead && ringVisible(bmp)) Word("LUTAR", 0.61f, 0.47f, 0.2f, 0.2f) else null
+            else lutarTxt ?: if (ringVisible(bmp)) Word("REPETIR", 0.61f, 0.47f, 0.2f, 0.2f) else null
         // O título do lobby informa qual etapa começa ao tocar LUTAR/REPETIR. Sem um número lido,
         // não inicia: relê somente a faixa superior e espera outra captura para evitar avançar no escuro.
         var round = fightNumber
@@ -775,6 +790,11 @@ class Brain(
         if (cfg.fightTarget > 0 && fights >= cfg.fightTarget) {
             deadVotes = 0
             trying("Meta atingida: parando e recebendo")
+            if (receber == null) {
+                trying("Meta atingida; aguardando identificar PARAR E RECEBER")
+                delay(200)
+                return
+            }
             say("Meta de lutas atingida: parar e receber")
             tapW(g, receber, bmp)
             delay(900)
@@ -981,7 +1001,10 @@ class Brain(
                 }
             }
         }
-        return true
+        // Um poder só interrompe o combo se o serviço realmente despachou o toque.
+        // Se todos os toques falharam, deixa o combatTick seguir para os arrastos.
+        if (!gestureSent) trying("Toque do poder não enviado; mantendo combo")
+        return gestureSent
     }
 
     /** Confirma que o jogo consumiu o poder 2, em vez de zerar o timer só porque o toque foi despachado pelo Android. */
@@ -1296,7 +1319,9 @@ class Brain(
      */
     private suspend fun ball(g: BotAccessibilityService, w: Int, h: Int) {
         val t0 = now()
-        val end = t0 + 9000
+        // Não deixa uma detecção visual persistente prender o combate por toda a janela longa.
+        // O minigame de toque rápido normalmente termina antes disso; após 6 s o combo retoma.
+        val end = t0 + 6000
         var lastPt: PointF? = null
         var misses = 0
         var seen = false
@@ -1559,7 +1584,7 @@ class Brain(
      */
     private suspend fun touchGame(g: BotAccessibilityService, w: Int, h: Int, preferBar: Boolean): Boolean {
         val t0 = now()
-        val waitMs = if (preferBar) 600L else 2200L   // dá mais tempo para a forma da bolinha/barra aparecer após o texto
+        val waitMs = if (preferBar) 400L else 700L   // limita a classificação inicial da bolinha para o combo retomar rápido em falso alarme
         while (currentCoroutineContext().isActive && !paused && now() - t0 < waitMs) {
             val b = cap.latest()
             if (b != null) {

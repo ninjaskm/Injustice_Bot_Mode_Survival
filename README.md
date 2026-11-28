@@ -30,6 +30,7 @@ Requisitos locais: Android SDK Platform-Tools (ADB), Gradle 8.9 disponível no c
 - **Visão:** OpenCV identifica formas e cores de combate/minigames; arte de carta ajuda a separar versões visuais de personagens e equipamentos.
 - **Ação:** `BotAccessibilityService` envia gestos pela acessibilidade. Toques e arrastos usam coordenadas proporcionais ao quadro capturado.
 - **Segurança de estado:** `Brain` classifica a tela antes de agir. Os botões de navegação são localizados pelo OCR; o mesmo botão não recebe um segundo toque por 1,2 s enquanto o app relê a tela. Se o estado não mudar, o fluxo pode tentar novamente. Roleta, equipe, equipamento e minigames também verificam o resultado antes de avançar. Sem alvo reconhecido, o watchdog relê em vez de tocar no centro.
+- **Lobby e roleta:** “partida” e “recompensas” também aparecem no texto de ajuda do lobby, então não bastam para iniciar a roleta. “LUTAR”/“REPETIR” e o título da Sobrevivência priorizam o lobby.
 
 ### Quando cria a equipe
 

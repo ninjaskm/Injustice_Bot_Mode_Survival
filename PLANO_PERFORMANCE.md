@@ -22,6 +22,7 @@ Este arquivo registra o estado atual do código e o que ainda precisa de observa
 - **Cliques de navegação:** evita repetir o mesmo rótulo por 1,2 s enquanto relê a tela. A roleta só recebe o segundo arrasto se continuar visualmente reconhecida depois do primeiro. O watchdog e a tela de recompensa não fazem mais toque no centro sem um botão identificado.
 - **Criação do time:** o toque em “CRIE SUA EQUIPE” usa o centro OCR da palavra “CRIE”, limitado ao lado esquerdo do botão; se a palavra isolada não vier no OCR, usa um ponto de fallback sobre o “C”. Aguarda o lobby como confirmação. Se o popup de ordenação abrir, reconhece suas opções e o fecha com Voltar do Android antes de tentar de novo.
 - **Número da luta:** antes de iniciar LUTAR/REPETIR no lobby, lê o índice junto ao título “LUTA DE SOBREVIVENTE”; se o painel flutuante encobrir o cabeçalho, esconde-o temporariamente e relê a faixa superior em resolução nativa. Sem número confiável, não inicia a partida.
+- **Lobby versus roleta:** os termos comuns “PARTIDA” e “RECOMPENSAS” não identificam mais a roleta por si sós; um botão LUTAR/REPETIR reconhecido ou o título do lobby fazem prevalecer a tela de luta.
 - **Replay de quadros:** existem testes unitários e instrumentados. A rotina de replay não envia gestos ao jogo. Os resultados dependem do dataset efetivamente fornecido.
 - **Instalação local:** `bot.ps1 start` compila, instala via ADB e abre o app.
 
