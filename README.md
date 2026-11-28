@@ -41,11 +41,11 @@ Valores conferidos no código em 28/11/2026:
 
 | Ação | Comportamento |
 |---|---|
-| Combo | 6 arrastos por ciclo por padrão; cada gesto dura 100 ms; tenta espaçar os inícios em ~200 ms. |
+| Combo | 6 arrastos por ciclo; instalações que ainda tinham o antigo valor 4 são atualizadas para 6; cada gesto dura 100 ms; tenta espaçar os inícios em ~200 ms. |
 | Pausa entre grupos | Após 6 arrastos, pausa monitorada de 900 ms; poderes/minigame podem interrompê-la. |
 | Busca de minigame pós-poder | A janela acelerada de leitura de texto/forma dura 2 s após o toque no especial. Não executa uma ação de minigame sem identificar o gatilho e, quando aplicável, a forma. |
 | Poderes | Poder 2 tem prioridade; poder 1 obedece ao temporizador configurado; ult 3 só é elegível conforme a política/caixa de configuração e a disponibilidade do slot 2. |
-| Entrada no minigame de bolinha/barra | Espera a forma aparecer; se não confirmar uma forma, não toca num ponto padrão às cegas. |
+| Entrada no minigame de bolinha/barra | Espera a forma aparecer; a forma da barra só interrompe o combo com contexto OCR recente de toque/barra; se não confirmar uma forma, não toca num ponto padrão às cegas. |
 | Seta | O rastreador procura a seta observada e arrasta na direção indicada; sem seta confirmada, não faz arrasto de fallback no centro. |
 | Ping pong | Só toca quando confirma e rastreia o marcador claro; sem marcador, não envia toque. |
 | Iniciar luta | Antes de tocar em LUTAR/REPETIR, lê o número ao lado de “LUTA DE SOBREVIVENTE” no topo; se não conseguir confirmar, espera e relê sem iniciar. |

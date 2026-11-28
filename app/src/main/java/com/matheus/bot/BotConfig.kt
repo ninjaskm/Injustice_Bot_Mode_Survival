@@ -15,6 +15,13 @@ class BotConfig(ctx: Context) {
             if (p.getInt("comboBatch", 3) == 3) edit.putInt("comboBatch", 2)
             edit.putBoolean("comboPattern2x2x2Applied", true).apply()
         }
+        // O usuário pediu seis arrastos por rodada; atualiza instalações que mantiveram o antigo valor 4,
+        // sem substituir outros números personalizados.
+        if (!p.getBoolean("comboSwipes6DefaultApplied", false)) {
+            val edit = p.edit()
+            if (p.getInt("comboSwipes", 6) == 4) edit.putInt("comboSwipes", 6)
+            edit.putBoolean("comboSwipes6DefaultApplied", true).apply()
+        }
         // Atualiza o padrão de busca para 17 s também em instalações existentes, sem alterar tempos personalizados.
         if (!p.getBoolean("phaseSec17DefaultApplied", false)) {
             val edit = p.edit()

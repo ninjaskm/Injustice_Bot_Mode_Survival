@@ -14,7 +14,7 @@ Este arquivo registra o estado atual do código e o que ainda precisa de observa
 
 - **Leitura do combate:** OCR em segundo plano para o texto de evento; OpenCV para formas de minigame, slots de poder, HUD e marcador de ping pong.
 - **Ações protegidas:** seta só gera arrasto quando a forma foi localizada; ping pong só toca com marcador confirmado; bolinha/barra precisam de confirmação visual antes de agir.
-- **Classificação sem colisão barra/seta:** texto explícito de “PASSE O DEDO”/arremesso invalida candidatos da barra; sem texto, uma seta azul detectada no quadro também invalida a leitura de barra.
+- **Classificação sem colisão barra/seta:** a forma da barra só pode interromper o combo com OCR recente de toque/barra; texto de seta/arremesso fica fora. Preferências antigas de quatro arrastos são migradas para seis.
 - **Poderes:** `PowerPolicy` decide qual slot pode ser usado. Após o toque, o bot confirma consumo e observa uma janela curta de evento antes de retomar o combo.
 - **Identificação de personagem:** modo visual com `CardArt` prioritário e OCR como validação/fallback. A aceitação e o veto são configuráveis.
 - **Identificação de equipamento:** `EquipmentArt` é priorizado quando há referência confiável; OCR textual fica como alternativa. Antes do gesto, valida o candidato e, depois, confere os slots.

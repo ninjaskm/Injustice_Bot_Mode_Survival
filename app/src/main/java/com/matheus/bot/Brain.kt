@@ -1192,20 +1192,18 @@ class Brain(
     private fun watchBar(b: Bitmap) {
         if (!(cfg.barGame && now() >= evBlockUntil && now() < evWindowUntil && now() - lastShape > 50)) return
         lastShape = now()
-        // Texto explícito de seta/arremesso tem prioridade: a seta azul pode conter um círculo e uma haste
-        // que imitam a forma da barra. Limpa qualquer candidato anterior para ele não interromper o combo depois.
-        val event = evScreen
-        if (event != null && now() - evAt in 0L..1000L &&
-            (event.has("PASSE") || event.has("DEDO") || event.has("ARREMESS"))
-        ) {
+        // A forma sozinha não pode parar o combo: brilho de ataque e a ponta da seta imitam o círculo/haste.
+        // Só procura a barra quando o OCR recente já identificou um evento de toque/barra; seta e ping pong ficam fora.
+        val event = evScreen?.takeIf { now() - evAt in 0L..1500L }
+        val eventKind = event?.let(::miniOf)
+        if (eventKind != MiniGameKind.TOQUE && eventKind != MiniGameKind.BARRA) {
             barSeen = null
             barConfirmed = null
             return
         }
         val s = Heur.snap(b)
         val bp = try { s.barCircle() } finally { s.release() }
-        // Sem texto legível, confira a seta azul diretamente antes de classificar a forma como barra.
-        // A barra de encher é clara; uma seta azul confirmada no mesmo quadro invalida esse candidato.
+        // Como segundo veto, confira a seta azul antes de classificar a forma como barra.
         val arrow = if (bp != null) Heur.arrowFast(b) else null
         if (arrow != null) {
             barSeen = null
