@@ -117,7 +117,7 @@ Salvas em `SharedPreferences("bot")`, editadas na `MainActivity` (botão **Salva
 | `block` | `false` | — | Bloqueio com 2 dedos ao fim de cada rodada do combo. |
 | `usePower1` | `true` | — | Habilita o poder 1. Em seleção parcial, é o preferido se ligado. |
 | `usePower2` | `true` | — | Habilita o poder 2. Em seleção parcial, só é escolhido se o poder 1 estiver desligado. |
-| `usePower3` | `ult` legado (padrão `false`) | — | Habilita o poder 3 (ult). Em seleção parcial, só é escolhido se os poderes 1 e 2 estiverem desligados. |
+| `usePower3` | `ult` legado (padrão `false`) | — | Preferência antiga mantida nas configurações; a regra atual não usa o poder 3 automaticamente. |
 | `barGame` | `true` | — | Liga o minigame de encher a barra. Desligue se ele disparar em falso e atrapalhar o combo. |
 | `record` | `false` | — | Modo de coleta: grava quadros e `.json` do combate em `debug/dataset/`. |
 
@@ -244,16 +244,22 @@ Arrasto rápido para a **esquerda** de (74%, 62%) a (20%, 62%) em 200 ms. Depois
 Ordem de prioridade a cada volta:
 1. **Mini-evento** por texto (seção 7).
 2. **Barra de encher por forma**: já confirmada pelo vigia (seção 7), só na janela de 8 s depois de um poder.
-3. **Poderes**, tocando no centro de cada slot (y = 90,5% da altura): poder 2 em x = 23,6% tem prioridade. A ult 3 em x = 13% só é tentada quando o poder 2 tem X; o poder 1 em x = 34,3% segue o tempo configurado e nunca substitui o poder 2 bloqueado.
+3. **Poderes**, tocando no centro de cada slot (y = 90,5% da altura): poder 2 em x = 23,6% tem prioridade. Com X no poder 2, tenta o poder 1 carregado em x = 34,3%; sem X, o poder 1 segue o tempo configurado. O poder 3 não é usado automaticamente.
    - Slot "carregado" = **sem X vermelho** e (rosa do número > 4% **ou** brilho > `powerPct`).
-   - Ordem de uso: poder 2 quando disponível → ult 3 somente quando o poder 2 estiver com X → poder 1 após `power1AfterSec` se o poder 2 não estiver com X. A ult e o poder 1 precisam estar habilitados e carregados.
+   - Ordem de uso: poder 2 quando disponível → com X no poder 2, tenta o poder 1 carregado imediatamente, sem esperar `power1AfterSec` → sem X, o poder 1 só entra após `power1AfterSec`. O poder 3 não é usado automaticamente.
    - **Trava anti-loop** (`usePower`): tocar no mesmo poder mais de 3 vezes em 1,5 s faz esse poder ficar de lado por 2,5 s (evita ficar só tocando num poder que não dispara).
 4. **Combo** em spam.
 
 Usar qualquer poder abre a **janela de minigame de 8 s** (`markPower`).
 
+### Separação leitura → decisão → ação
+- **Leitura:** `TextVision` produz `Screen`; `Heur.power` é convertido em `PowerObservation`.
+- **Decisão:** `CombatDecision` classifica o texto do minigame e devolve os poderes candidatos por prioridade. É código puro: não lê pixels e não toca na tela. `PowerPolicy` aplica apenas o estado de cooldown e tentativas.
+- **Ação:** `Brain` executa a decisão; `BotAccessibilityService` envia o gesto. Os testes de regra param antes dessa etapa, então nunca tocam no jogo.
+- **Replay:** cada captura guarda a imagem `.jpg` e um `.json` com observações e configurações usadas. `CombatFrameReplay` alimenta essas observações às mesmas regras de decisão.
+
 ### Combo
-`comboSwipes` arrastos horizontais, enviados em lotes de `comboBatch` (padrão: 6 arrastos em 3 lotes de 2): y aleatório entre 38% e 65% da altura, início em x 56–64%, comprimento 14–20% da largura (máx. ≈ 84%, longe dos botões do Android), duração 40–59 ms. A pausa automática entre arrastos é 30% da duração do gesto; um valor configurado manualmente recebe aumento de 30%. Entre os lotes o combo só **consulta** o vigia (custo zero) e sai na hora se há minigame pronto, barra confirmada ou poder carregado (usa a leitura do vigia se tiver até 300 ms; senão lê o quadro mais recente). Com o poder 2 com X, o poder 1 não é usado como alternativa; o bot tenta a ult 3 se ela estiver habilitada e carregada. Dentro de um lote o combo não pode ser interrompido. Ao fim do ciclo, aguarda até 450 ms antes de recomeçar, mas interrompe a pausa se um poder ou minigame ficar pronto; se `block` estiver ligado, executa primeiro o bloqueio de 2 dedos (350 ms).
+`comboSwipes` arrastos horizontais, enviados em lotes de `comboBatch` (padrão: 6 arrastos em 3 lotes de 2): y aleatório entre 38% e 65% da altura, início em x 56–64%, comprimento 14–20% da largura (máx. ≈ 84%, longe dos botões do Android), duração 40–59 ms. A pausa automática entre arrastos é 30% da duração do gesto; um valor configurado manualmente recebe aumento de 30%. Entre lotes, espera 30 ms e tenta usar um poder com a leitura do vigia se tiver até 100 ms; se estiver mais antiga, lê o quadro mais recente. Com o poder 2 com X, o poder 1 carregado é a alternativa imediata. Dentro de um lote o combo não pode ser interrompido. Ao fim do ciclo, aguarda até 450 ms antes de recomeçar, mas interrompe a pausa se um poder ou minigame ficar pronto; se `block` estiver ligado, executa primeiro o bloqueio de 2 dedos (350 ms).
 
 ### Vigia (`watch`)
 Coroutine própria que, **em combate**, lê cada quadro novo só com recortes pequenos:
@@ -401,7 +407,9 @@ Contadores desde que o app abriu, gravados no máximo 1 vez por minuto (e ao par
 A cada 5 min mantém a pasta `debug/` com no máximo **500 arquivos / 300 MB**, apagando os mais antigos. Não conta nem apaga arquivos que começam com `perf`, `pingpong_acertos`, `sessao` ou `arte_scores`, e não entra em subpastas.
 
 ### Modo de coleta (`record`)
-Grava em `debug/dataset/` até 4 quadros por segundo durante o combate: `f_<horario>.jpg` (1280 px de largura) mais `f_<horario>.json` com o estado, o minigame, o texto do evento, `hud`, `roxo`, brilho/rosa/X de cada slot e os poderes lidos pelo vigia. Roda em outra thread; limite de 2000 arquivos / 400 MB.
+Grava em `debug/dataset/` até 4 quadros por segundo durante o combate: `f_<horario>.jpg` (1280 px de largura) mais `f_<horario>.json` com o estado, o minigame, o texto do evento, `hud`, `roxo`, brilho/rosa/X de cada slot, poderes lidos pelo vigia, temporizador e configurações da decisão. Roda em outra thread; limite de 2000 arquivos / 400 MB.
+
+Para conferir regras sem repetir a luta, rode `CombatDecisionTest` no Android Studio. Ele cobre prioridade de poder 2, o X com fallback para poder 1, o temporizador e os quatro textos de minigame. Para replay dos dados gravados, configure `BOT_REPLAY_DATASET` com a pasta `dataset` e rode o teste `replaysCapturedDatasetWhenPathIsProvided`; ele só reexecuta decisões, sem gestos. Para reler também as imagens `.jpg` no emulador/aparelho, habilite **Coletar quadros do combate**, grave uma luta e rode `CombatFrameReplayInstrumentedTest`. O relatório `debug/replay.csv` compara OCR e decisões gravadas com as recalculadas, sem enviar toques.
 
 ### Prints (`debug/`)
 Salvos em `Android/data/com.matheus.bot/files/debug/` (nome `tag_timestamp.jpg`):

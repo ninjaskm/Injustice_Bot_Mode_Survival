@@ -1,0 +1,97 @@
+package com.matheus.bot
+
+/** Saída da leitura visual dos seis estados dos poderes, em ordem explícita. */
+internal data class PowerObservation(
+    val ready3: Boolean,
+    val ready2: Boolean,
+    val ready1: Boolean,
+    val blocked3: Boolean,
+    val blocked2: Boolean,
+    val blocked1: Boolean,
+) {
+    fun toHeuristicArray() = booleanArrayOf(ready3, ready2, ready1, blocked3, blocked2, blocked1)
+
+    companion object {
+        fun fromHeuristicArray(values: BooleanArray): PowerObservation? {
+            if (values.size < 6) return null
+            return PowerObservation(values[0], values[1], values[2], values[3], values[4], values[5])
+        }
+    }
+}
+
+/** Entrada de configuração da decisão de poderes; não depende de Android/SharedPreferences. */
+internal data class PowerSettings(
+    val usePower1: Boolean,
+    val usePower2: Boolean,
+    val power1AfterSec: Int,
+)
+
+/** Tipos de minigame reconhecidos pelo texto do evento. */
+internal enum class MiniGameKind { PING_PONG, SETA, TOQUE, BARRA }
+
+/** Poder e posição normalizada na barra inferior. */
+internal enum class PowerSlot(val number: Int, val loadedIndex: Int, val blockedIndex: Int, val xFraction: Float) {
+    ULT(3, 0, 3, 0.13f),
+    SECOND(2, 1, 4, 0.236f),
+    FIRST(1, 2, 5, 0.343f),
+}
+
+/** Resultado puro de uma tentativa submetida à trava anti-loop. */
+internal data class PowerAttempt(val allowed: Boolean, val blockedNow: Boolean = false)
+
+/** Trava temporal sem dependências Android; pode ser avançada com timestamps gravados/reproduzidos. */
+internal class PowerAttemptGuard {
+    private val windowStart = LongArray(4)
+    private val useCount = IntArray(4)
+    private val blockedUntil = LongArray(4)
+
+    fun tryAllow(slot: PowerSlot, now: Long): PowerAttempt {
+        val index = slot.number
+        if (now < blockedUntil[index]) return PowerAttempt(allowed = false)
+        if (now - windowStart[index] > 1500L) {
+            windowStart[index] = now
+            useCount[index] = 0
+        }
+        useCount[index]++
+        if (useCount[index] > 3) {
+            blockedUntil[index] = now + 2500L
+            useCount[index] = 0
+            return PowerAttempt(allowed = false, blockedNow = true)
+        }
+        return PowerAttempt(allowed = true)
+    }
+}
+
+/** Regras determinísticas do combate. Não lê pixels e não executa gestos. */
+internal object CombatDecision {
+    /** Retorna os poderes elegíveis por prioridade. O chamador aplica cooldown e escolhe o primeiro permitido. */
+    fun powerCandidates(
+        reading: PowerObservation,
+        settings: PowerSettings,
+        now: Long,
+        lastPower2At: Long,
+    ): List<PowerSlot> {
+        // Com X no poder 2, o poder 1 carregado pode ser usado imediatamente, sem aguardar o temporizador.
+        if (reading.blocked2) {
+            return if (settings.usePower1 && reading.ready1) listOf(PowerSlot.FIRST) else emptyList()
+        }
+
+        return buildList {
+            if (settings.usePower2 && reading.ready2) add(PowerSlot.SECOND)
+            val timedFirst = settings.power1AfterSec > 0 &&
+                now - lastPower2At > settings.power1AfterSec * 1000L
+            if (settings.usePower1 && reading.ready1 && (!settings.usePower2 || timedFirst)) {
+                add(PowerSlot.FIRST)
+            }
+        }
+    }
+
+    /** Decide qual minigame o texto reconhecido representa. */
+    fun minigame(event: Screen, allowGenericBar: Boolean): MiniGameKind? = when {
+        event.has("ARREMESS") -> MiniGameKind.PING_PONG
+        event.has("PASSE") || event.has("DEDO") -> MiniGameKind.SETA
+        event.has("TOQUE") && event.has("RAPIDO") -> MiniGameKind.TOQUE
+        allowGenericBar && event.has("ENCHER") && event.has("BARRA") -> MiniGameKind.BARRA
+        else -> null
+    }
+}

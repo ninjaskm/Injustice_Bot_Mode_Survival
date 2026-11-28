@@ -18,7 +18,6 @@ import kotlin.math.ceil
 import kotlin.random.Random
 
 /** Os minigames dos especiais. A decisão de qual é fica toda em Brain.miniOf (um único lugar). */
-private enum class Mini { PING_PONG, SETA, TOQUE, BARRA }
 private enum class MenuPrep { CONTINUAR, LOBBY_SOBREVIVENCIA }
 private enum class RoulettePermit { SCREEN_RECOGNIZED, LUTAR_PREINIT }
 data class BrainDebugSnapshot(val currentScreen: String, val expectedScreen: String, val attempt: String)
@@ -169,7 +168,7 @@ class Brain(
 
     // ---- Vigia (percepção em paralelo): campos ----
     /** Última leitura rápida dos poderes feita pelo vigia, no formato de Heur.power: [0..2] carregado (slot 3, 2, 1) e [3..5] X vermelho. `ts` = horário da captura do quadro (ms). */
-    private class Perceived(val ts: Long, val power: BooleanArray)
+    private class Perceived(val ts: Long, val power: PowerObservation)
     @Volatile private var perceived: Perceived? = null
     private var watcherJob: Job? = null
     /** true enquanto um minigame lê os quadros por conta própria: o vigia não disputa a CPU (só grava, se o modo de coleta estiver ligado). */
@@ -745,10 +744,10 @@ class Brain(
                 watcherHold = true
                 val acted: Boolean = try {
                     when (kind) {
-                        Mini.PING_PONG -> { say("Minigame: ping pong"); pingPong(g, w, h); true }
-                        Mini.SETA -> { say("Minigame: seta"); swipeEvent(g) }
-                        Mini.TOQUE -> touchGame(g, w, h, preferBar = false)
-                        Mini.BARRA -> {
+                        MiniGameKind.PING_PONG -> { say("Minigame: ping pong"); pingPong(g, w, h); true }
+                        MiniGameKind.SETA -> { say("Minigame: seta"); swipeEvent(g) }
+                        MiniGameKind.TOQUE -> touchGame(g, w, h, preferBar = false)
+                        MiniGameKind.BARRA -> {
                             if (evDebug < 3) { saveDebug(bmp, "evento_barra"); evDebug++ }
                             touchGame(g, w, h, preferBar = true)
                         }
@@ -763,7 +762,7 @@ class Brain(
                 // Com minigame de verdade: bloqueio curto só para o mesmo texto não disparar de novo logo que ele acaba.
                 evBlockUntil = when {
                     !acted -> now() + 3000
-                    chainEv || kind == Mini.PING_PONG -> 0L
+                    chainEv || kind == MiniGameKind.PING_PONG -> 0L
                     else -> now() + 400
                 }
                 chainEv = false
@@ -802,12 +801,12 @@ class Brain(
         val c2 = !x2 && (p2 > pinkTh || v2 > th)
         val c1 = !x1 && (p1 > pinkTh || v1 > th)
         // Política única: mesma prioridade e trava para a leitura local e para a percepção em paralelo.
-        val powerRead = booleanArrayOf(c3, c2, c1, x3, x2, x1)
+        val powerRead = PowerObservation(c3, c2, c1, x3, x2, x1)
         if (useReadyPower(powerRead, g, w, h)) return
         combo(g, w, h)
     }
 
-    private suspend fun useReadyPower(reading: BooleanArray, g: BotAccessibilityService, w: Int, h: Int): Boolean {
+    private suspend fun useReadyPower(reading: PowerObservation, g: BotAccessibilityService, w: Int, h: Int): Boolean {
         if (paused) return false
         val slot = powerPolicy.select(reading, now()) ?: return false
         perceived = null
@@ -842,15 +841,8 @@ class Brain(
      *  4) palavras soltas de "encher a barra", só na janela logo depois de usar um poder (senão dão falso positivo).
      * Os textos específicos valem sempre, porque também podem vir por um ícone na tela.
      */
-    private fun miniOf(ev: Screen): Mini? = when {
-        ev.has("ARREMESS") -> Mini.PING_PONG   // o jogo mostra "TOQUE PARA ARREMESSAR"; aqui o minigame se chama PING PONG
-        ev.has("PASSE") || ev.has("DEDO") -> Mini.SETA
-        ev.has("TOQUE") && ev.has("RAPIDO") -> Mini.TOQUE
-        // Palavras soltas davam falso positivo no meio da luta: agora exige ENCHER e BARRA juntas. A barra também é achada pela
-        // FORMA (confirmada em combatTick), então o texto genérico não é necessário.
-        cfg.barGame && now() < evWindowUntil && ev.has("ENCHER") && ev.has("BARRA") -> Mini.BARRA
-        else -> null
-    }
+    private fun miniOf(ev: Screen): MiniGameKind? =
+        CombatDecision.minigame(ev, allowGenericBar = cfg.barGame && now() < evWindowUntil)
 
     /** Intervalo entre leituras do texto do evento: rápido logo depois de usar um poder (minigame provável), lento no resto. */
     private fun evGap(): Long = if (now() < evWindowUntil) 10L else 300L
@@ -936,11 +928,11 @@ class Brain(
         cfg.barGame && barConfirmed != null && now() - barConfirmedAt < 800 && now() >= evBlockUntil
 
     /** Poderes: usa a leitura do vigia se tiver até 300 ms; senão lê o quadro mais recente. Formato de Heur.power. */
-    private fun freshPower(th: Double, maxAgeMs: Long = 300L): BooleanArray? {
+    private fun freshPower(th: Double, maxAgeMs: Long = 300L): PowerObservation? {
         val p = perceived
         if (p != null && now() - p.ts < maxAgeMs) return p.power
         val b = cap.latest() ?: return null
-        return Perf.time("power") { Heur.power(b, th, 0.04) }
+        return Perf.time("power") { PowerObservation.fromHeuristicArray(Heur.power(b, th, 0.04)) }
     }
 
     // ---------------- Vigia (percepção em paralelo) ----------------
@@ -979,8 +971,10 @@ class Brain(
                     // Comece a leitura do minigame antes das heurísticas dos poderes; logo após o especial, cada quadro conta.
                     scanEvent(b, fr.second)
                     val th = cfg.powerPct / 100.0
-                    val p = Perf.time("watch_power") { Heur.power(b, th, 0.04) }
-                    perceived = Perceived(fr.second, p)
+                    val p = Perf.time("watch_power") {
+                        PowerObservation.fromHeuristicArray(Heur.power(b, th, 0.04))
+                    }
+                    if (p != null) perceived = Perceived(fr.second, p)
                     watchBar(b)
                 }
                 if (cfg.record) record(b, fr.second, dataDir)
@@ -1028,6 +1022,10 @@ class Brain(
         val mini = miniNow
         val ev = evScreen?.words?.take(8)?.joinToString(" ") { it.text } ?: ""
         val st = last?.name ?: "-"
+        val specialWindow = n < evWindowUntil
+        val powerSettings = PowerSettings(cfg.usePower1, cfg.usePower2, cfg.power1AfterSec)
+        val powerPct = cfg.powerPct
+        val lastPower2At = powerPolicy.lastPower2At
         scope.launch(Dispatchers.IO) {
             runCatching {
                 dir.mkdirs()
@@ -1036,9 +1034,15 @@ class Brain(
                 val sn = Heur.snap(b)
                 try {
                     sb.append("{\"t\":").append(tsMs)
-                    sb.append(",\"estado\":\"").append(st).append("\"")
-                    sb.append(",\"mini\":\"").append(mini).append("\"")
-                    sb.append(",\"evento\":\"").append(ev).append("\"")
+                    sb.append(",\"estado\":").append(CombatFrameReplay.jsonString(st))
+                    sb.append(",\"mini\":").append(CombatFrameReplay.jsonString(mini))
+                    sb.append(",\"evento\":").append(CombatFrameReplay.jsonString(ev))
+                    sb.append(",\"janela_especial\":").append(specialWindow)
+                    sb.append(",\"usar_poder1\":").append(powerSettings.usePower1)
+                    sb.append(",\"usar_poder2\":").append(powerSettings.usePower2)
+                    sb.append(",\"poder1_apos_s\":").append(powerSettings.power1AfterSec)
+                    sb.append(",\"power_pct\":").append(powerPct)
+                    sb.append(",\"ultimo_poder2_ms\":").append(lastPower2At)
                     sb.append(",\"hud\":").append(f3(sn.hud())).append(",\"roxo\":").append(f3(sn.purple()))
                     sb.append(",\"slots\":[")
                     for (i in 3 downTo 1) {
@@ -1049,7 +1053,7 @@ class Brain(
                         sb.append(",\"x\":").append(sn.slotBlocked(i)).append("}")
                     }
                     sb.append("]")
-                    if (pw != null) sb.append(",\"carregado_s3_s2_s1\":[${pw[0]},${pw[1]},${pw[2]}],\"x_s3_s2_s1\":[${pw[3]},${pw[4]},${pw[5]}]")
+                    if (pw != null) sb.append(",\"carregado_s3_s2_s1\":[${pw.ready3},${pw.ready2},${pw.ready1}],\"x_s3_s2_s1\":[${pw.blocked3},${pw.blocked2},${pw.blocked1}]")
                     sb.append("}")
                 } finally {
                     sn.release()
