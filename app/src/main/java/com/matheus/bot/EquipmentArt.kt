@@ -67,22 +67,18 @@ internal object EquipmentArt {
         Imgproc.resize(rgb, roi, Size(ROI_W.toDouble(), ROI_H.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
         rgb.release()
 
-        var bestKey: String? = null
-        var best = -1.0
-        var runnerUp = -1.0
         try {
+            val expectedScore = score(roi, templates.getValue(key))
+            if (expectedScore < MIN_SCORE) return false
             for ((candidate, template) in templates) {
-                val score = score(roi, template)
-                if (score > best) {
-                    runnerUp = best
-                    best = score
-                    bestKey = candidate
-                } else if (score > runnerUp) runnerUp = score
+                if (candidate == key) continue
+                // Para rejeitar um possível sósia, basta um concorrente forte; não precisamos pontuar os restantes.
+                if (score(roi, template) > expectedScore - MIN_MARGIN) return false
             }
         } finally {
             roi.release()
         }
-        return bestKey == key && best >= MIN_SCORE && best - runnerUp >= MIN_MARGIN
+        return true
     }
 
     private fun score(roi: Mat, template: Mat): Double {

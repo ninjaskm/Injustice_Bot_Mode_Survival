@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
 
         label("Lutas até receber (0 = só se o time morrer)")
         val eFights = num(cfg.fightTarget)
-        label("Segundos até o poder 1 (0 = nunca)")
+        label("Segundos após o poder 2 para liberar o poder 1 (0 = nunca; reinicia a cada luta)")
         val eP1 = num(cfg.power1AfterSec)
         label("Arrastos por rodada (padrão 6)")
         val eSwipes = num(cfg.comboSwipes)
@@ -103,11 +103,16 @@ class MainActivity : ComponentActivity() {
         val eArtVeto = num(cfg.artVeto)
         label("Montagem de times: segundos arrastando para um lado antes de inverter (3 a 120; padrão 17)")
         val ePhase = num(cfg.phaseSec)
+        label("Equipamentos: segundos arrastando para um lado antes de inverter (3 a 120; padrão 25)")
+        val eEquipmentPhase = num(cfg.equipmentPhaseSec)
         val cBlock = CheckBox(this).apply { text = "Bloqueio (2 dedos)"; isChecked = cfg.block }
-        val cUlt = CheckBox(this).apply { text = "Usar poder 3 (ult)"; isChecked = cfg.ult }
+        label("Poder 2 primeiro; ult 3 só com X no poder 2; poder 1 segue o tempo apenas sem X")
+        val cPower1 = CheckBox(this).apply { text = "Usar poder 1"; isChecked = cfg.usePower1 }
+        val cPower2 = CheckBox(this).apply { text = "Usar poder 2"; isChecked = cfg.usePower2 }
+        val cPower3 = CheckBox(this).apply { text = "Usar poder 3 (ult)"; isChecked = cfg.usePower3 }
         val cBar = CheckBox(this).apply { text = "Minigame da barra (desligue se atrapalhar o combo)"; isChecked = cfg.barGame }
         val cRecord = CheckBox(this).apply { text = "Coletar quadros do combate (debug/dataset)"; isChecked = cfg.record }
-        col.addView(cBlock); col.addView(cUlt); col.addView(cBar); col.addView(cRecord)
+        col.addView(cBlock); col.addView(cPower1); col.addView(cPower2); col.addView(cPower3); col.addView(cBar); col.addView(cRecord)
         btn("Salvar configurações") {
             cfg.fightTarget = eFights.text.toString().toIntOrNull() ?: 0
             cfg.power1AfterSec = eP1.text.toString().toIntOrNull() ?: 0
@@ -120,8 +125,11 @@ class MainActivity : ComponentActivity() {
             cfg.artAccept = (eArtAccept.text.toString().toIntOrNull() ?: 60).coerceIn(10, 99)
             cfg.artVeto = (eArtVeto.text.toString().toIntOrNull() ?: 30).coerceIn(0, 90)
             cfg.phaseSec = (ePhase.text.toString().toIntOrNull() ?: 17).coerceIn(3, 120)
+            cfg.equipmentPhaseSec = (eEquipmentPhase.text.toString().toIntOrNull() ?: 25).coerceIn(3, 120)
             cfg.block = cBlock.isChecked
-            cfg.ult = cUlt.isChecked
+            cfg.usePower1 = cPower1.isChecked
+            cfg.usePower2 = cPower2.isChecked
+            cfg.usePower3 = cPower3.isChecked
             cfg.barGame = cBar.isChecked
             cfg.record = cRecord.isChecked
             Toast.makeText(this, "Salvo", Toast.LENGTH_SHORT).show()
@@ -233,7 +241,7 @@ class MainActivity : ComponentActivity() {
     private fun autoEnableAccessibility(force: Boolean = false) {
         if (BotAccessibilityService.instance != null) { autoMsg = ""; return }
         if (!hasSecureSettingsPermission()) {
-            autoMsg = "Sem a permissão WRITE_SECURE_SETTINGS: rode conceder_permissao_uma_vez.bat (celular por USB) e abra o app de novo."
+            autoMsg = ""
             return
         }
         try {
@@ -286,7 +294,6 @@ class MainActivity : ComponentActivity() {
         val acc = BotAccessibilityService.instance != null
         info.text = "Sobreposição: " + (if (Settings.canDrawOverlays(this)) "OK" else "FALTA") +
             "\nAcessibilidade: " + (if (acc) "OK" else "FALTA") +
-            "\nPermissão p/ ligar sozinho: " + (if (hasSecureSettingsPermission()) "OK" else "FALTA") +
             (if (!acc && autoMsg.isNotEmpty()) "\n$autoMsg" else "")
     }
 }

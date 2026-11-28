@@ -21,23 +21,30 @@ internal class PowerPolicy(private val config: BotConfig) {
         lastPower2At = now
     }
 
-    /**
-     * Recebe o formato de `Heur.power`: carregados [3, 2, 1], seguidos pelos X [3, 2, 1].
-     * Reserva o primeiro poder elegível na ordem ult, poder 2 e poder 1.
-     */
+    /** Recebe [carregados 3,2,1] seguido de [X 3,2,1]. O poder 2 tem prioridade; a ult só substitui o poder 2 bloqueado. */
     fun select(reading: BooleanArray, now: Long): PowerSlot? {
         if (reading.size < 6) return null
 
-        val candidates = ArrayList<PowerSlot>(3)
-        if (config.ult && reading[PowerSlot.ULT.loadedIndex]) candidates += PowerSlot.ULT
-        if (reading[PowerSlot.SECOND.loadedIndex]) candidates += PowerSlot.SECOND
-        val firstReady = reading[PowerSlot.FIRST.loadedIndex]
         val secondBlocked = reading[PowerSlot.SECOND.blockedIndex]
+        if (secondBlocked) {
+            // Com X no poder 2, tenta o poder 1 carregado imediatamente, sem esperar o temporizador.
+            if (config.usePower1 && reading[PowerSlot.FIRST.loadedIndex]) {
+                return if (allow(PowerSlot.FIRST, now)) PowerSlot.FIRST else null
+            }
+            return null
+        }
+
+        // Enquanto o poder 2 estiver disponível, ele sempre vem antes da ult e do poder 1.
+        if (config.usePower2 && reading[PowerSlot.SECOND.loadedIndex]) {
+            if (allow(PowerSlot.SECOND, now)) return PowerSlot.SECOND
+        }
+
+        val firstReady = reading[PowerSlot.FIRST.loadedIndex]
         val timedFirst = config.power1AfterSec > 0 &&
             now - lastPower2At > config.power1AfterSec * 1000L
-        if (firstReady && (secondBlocked || timedFirst)) candidates += PowerSlot.FIRST
-
-        for (slot in candidates) if (allow(slot, now)) return slot
+        val firstAllowed = config.usePower1 && firstReady &&
+            (!config.usePower2 || timedFirst)
+        if (firstAllowed && allow(PowerSlot.FIRST, now)) return PowerSlot.FIRST
         return null
     }
 

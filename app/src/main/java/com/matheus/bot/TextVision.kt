@@ -61,7 +61,14 @@ class TextVision {
     }
 
     /** Lê o quadro inteiro (ou só um recorte em proporção) e devolve palavras e linhas normalizadas. */
-    suspend fun read(bmp: Bitmap, l: Float = 0f, t: Float = 0f, r: Float = 1f, b: Float = 1f): Screen {
+    suspend fun read(
+        bmp: Bitmap,
+        l: Float = 0f,
+        t: Float = 0f,
+        r: Float = 1f,
+        b: Float = 1f,
+        maxWidth: Int = 1280,
+    ): Screen {
         val x = (l * bmp.width).toInt().coerceIn(0, bmp.width - 1)
         val y = (t * bmp.height).toInt().coerceIn(0, bmp.height - 1)
         val w = ((r - l) * bmp.width).toInt().coerceIn(1, bmp.width - x)
@@ -69,7 +76,7 @@ class TextVision {
         val cropped = if (x == 0 && y == 0 && w == bmp.width && h == bmp.height) bmp
         else Bitmap.createBitmap(bmp, x, y, w, h)
         // OCR em 2400 px de largura é lento; os botões são grandes, então 1280 px bastam. As posições voltam em proporção.
-        val maxW = 1280
+        val maxW = maxWidth.coerceAtLeast(1)
         val inv = if (cropped.width > maxW) cropped.width.toFloat() / maxW else 1f
         val src = if (inv > 1f)
             Bitmap.createScaledBitmap(cropped, maxW, (cropped.height / inv).toInt().coerceAtLeast(1), true)

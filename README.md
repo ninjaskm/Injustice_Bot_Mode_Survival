@@ -103,7 +103,7 @@ Salvas em `SharedPreferences("bot")`, editadas na `MainActivity` (botão **Salva
 | Campo | Padrão | Faixa ao salvar | Significado |
 |---|---|---|---|
 | `fightTarget` | 0 | — | Depois de N lutas, usa "Parar e receber" no lobby. `0` = só para quando o time morrer. |
-| `power1AfterSec` | 0 | — | Usa o poder 1 se ficar N s sem usar o poder 2 (e ele estiver carregado). `0` = nunca por tempo. |
+| `power1AfterSec` | 0 | — | Libera o poder 1 após N s sem usar o poder 2, se estiver carregado e o poder 2 não estiver com X. O relógio começa no início de cada luta e reinicia ao usar o poder 2. `0` = nunca por tempo. |
 | `comboSwipes` | 6 | — | Arrastos seguidos por rodada do combo. |
 | `comboBatch` | 2 | 1 a 4 | Arrastos enviados juntos num único gesto. `1` = um por vez. |
 | `comboGapMs` | 0 | — | Pausa entre arrastos. `0` = automática, 30% da duração do gesto (aprox. 12–18 ms); valor manual é ampliado em 30%. |
@@ -113,8 +113,11 @@ Salvas em `SharedPreferences("bot")`, editadas na `MainActivity` (botão **Salva
 | `artAccept` | 60 | 10 a 99 | Pontuação mínima (%) da arte para **aceitar** uma carta que o OCR não leu. |
 | `artVeto` | 30 | 0 a 90 | Pontuação (%) abaixo da qual a arte **rejeita** a carta que o OCR achou (modo 2). |
 | `phaseSec` | 17 | 3 a 120 | Montagem de times: segundos arrastando a lista para um lado antes de inverter a direção. |
+| `equipmentPhaseSec` | 25 | 3 a 120 | Equipamentos: segundos arrastando a lista para um lado antes de inverter a direção. |
 | `block` | `false` | — | Bloqueio com 2 dedos ao fim de cada rodada do combo. |
-| `ult` | `false` | — | Usa o poder 3 (ult). |
+| `usePower1` | `true` | — | Habilita o poder 1. Em seleção parcial, é o preferido se ligado. |
+| `usePower2` | `true` | — | Habilita o poder 2. Em seleção parcial, só é escolhido se o poder 1 estiver desligado. |
+| `usePower3` | `ult` legado (padrão `false`) | — | Habilita o poder 3 (ult). Em seleção parcial, só é escolhido se os poderes 1 e 2 estiverem desligados. |
 | `barGame` | `true` | — | Liga o minigame de encher a barra. Desligue se ele disparar em falso e atrapalhar o combo. |
 | `record` | `false` | — | Modo de coleta: grava quadros e `.json` do combate em `debug/dataset/`. |
 
@@ -171,7 +174,7 @@ Singleton em `BotAccessibilityService.instance` (nulo = acessibilidade desligada
 Cada gesto mede o atraso do Android além da própria duração (`gesture_overhead`, `_burst`, `_batch` no `perf.txt`); só toques e arrastos curtos entram na mediana usada na antecipação do ping pong.
 
 ### MainActivity
-Interface montada por código: botões dos 3 passos, botão de pausa, campos numéricos de configuração e caixas de seleção ("Bloqueio (2 dedos)", "Usar poder 3 (ult)", "Minigame da barra", "Coletar quadros do combate"). A antecipação do ping pong é calibrada pelo próprio bot. Pede `POST_NOTIFICATIONS` ao abrir.
+Interface montada por código: botões dos 3 passos, botão de pausa, campos numéricos de configuração e caixas de seleção para bloqueio, poderes 1/2/3, minigame da barra e coleta de quadros. Com os três poderes ligados mantém a prioridade atual; com uma seleção parcial, usa somente o poder ligado de menor número. A antecipação do ping pong é calibrada pelo próprio bot. Pede `POST_NOTIFICATIONS` ao abrir.
 
 Em `onResume` tenta `autoEnableAccessibility()` (precisa de `WRITE_SECURE_SETTINGS`): se o serviço não está na lista, adiciona; se ~1,5 s depois ele continua desconectado, **força o religamento** (tira da lista e põe de volta após 400 ms). Em `onResume`/`onPause` também liga/desliga o `pauseListener` para o botão de pausa acompanhar o bot.
 
@@ -241,16 +244,16 @@ Arrasto rápido para a **esquerda** de (74%, 62%) a (20%, 62%) em 200 ms. Depois
 Ordem de prioridade a cada volta:
 1. **Mini-evento** por texto (seção 7).
 2. **Barra de encher por forma**: já confirmada pelo vigia (seção 7), só na janela de 8 s depois de um poder.
-3. **Poderes**, tocando no centro de cada slot (y = 90,5% da altura): poder 3 em x = 13% (só se `ult`), poder 2 em x = 23,6%, poder 1 em x = 34,3%.
+3. **Poderes**, tocando no centro de cada slot (y = 90,5% da altura): poder 2 em x = 23,6% tem prioridade. A ult 3 em x = 13% só é tentada quando o poder 2 tem X; o poder 1 em x = 34,3% segue o tempo configurado e nunca substitui o poder 2 bloqueado.
    - Slot "carregado" = **sem X vermelho** e (rosa do número > 4% **ou** brilho > `powerPct`).
-   - Ordem: ult (se ligada) → poder 2 → poder 1 se o poder 2 está com X vermelho → poder 1 por tempo (`power1AfterSec`).
+   - Ordem de uso: poder 2 quando disponível → ult 3 somente quando o poder 2 estiver com X → poder 1 após `power1AfterSec` se o poder 2 não estiver com X. A ult e o poder 1 precisam estar habilitados e carregados.
    - **Trava anti-loop** (`usePower`): tocar no mesmo poder mais de 3 vezes em 1,5 s faz esse poder ficar de lado por 2,5 s (evita ficar só tocando num poder que não dispara).
 4. **Combo** em spam.
 
 Usar qualquer poder abre a **janela de minigame de 8 s** (`markPower`).
 
 ### Combo
-`comboSwipes` arrastos horizontais, enviados em lotes de `comboBatch` (padrão: 6 arrastos em 3 lotes de 2): y aleatório entre 38% e 65% da altura, início em x 56–64%, comprimento 14–20% da largura (máx. ≈ 84%, longe dos botões do Android), duração 40–59 ms. A pausa automática entre arrastos é 30% da duração do gesto; um valor configurado manualmente recebe aumento de 30%. Entre os lotes o combo só **consulta** o vigia (custo zero) e sai na hora se há minigame pronto, barra confirmada ou poder carregado (usa a leitura do vigia se tiver até 300 ms; senão lê o quadro mais recente). Com o poder 2 com X, usa o poder 1 se carregado. Dentro de um lote o combo não pode ser interrompido. Ao fim do ciclo, aguarda até 450 ms antes de recomeçar, mas interrompe a pausa se um poder ou minigame ficar pronto; se `block` estiver ligado, executa primeiro o bloqueio de 2 dedos (350 ms).
+`comboSwipes` arrastos horizontais, enviados em lotes de `comboBatch` (padrão: 6 arrastos em 3 lotes de 2): y aleatório entre 38% e 65% da altura, início em x 56–64%, comprimento 14–20% da largura (máx. ≈ 84%, longe dos botões do Android), duração 40–59 ms. A pausa automática entre arrastos é 30% da duração do gesto; um valor configurado manualmente recebe aumento de 30%. Entre os lotes o combo só **consulta** o vigia (custo zero) e sai na hora se há minigame pronto, barra confirmada ou poder carregado (usa a leitura do vigia se tiver até 300 ms; senão lê o quadro mais recente). Com o poder 2 com X, o poder 1 não é usado como alternativa; o bot tenta a ult 3 se ela estiver habilitada e carregada. Dentro de um lote o combo não pode ser interrompido. Ao fim do ciclo, aguarda até 450 ms antes de recomeçar, mas interrompe a pausa se um poder ou minigame ficar pronto; se `block` estiver ligado, executa primeiro o bloqueio de 2 dedos (350 ms).
 
 ### Vigia (`watch`)
 Coroutine própria que, **em combate**, lê cada quadro novo só com recortes pequenos:
@@ -336,16 +339,16 @@ Separa as **versões** da mesma carta sem depender do OCR ler o subtítulo sobre
 
 ### Arrastar personagens/equipamentos (`pickAll`)
 1. **Personagens:** antes de começar, espera a lista parar (2 comparações seguidas iguais, no máximo 2 s). Em seguida **analisa parado** a tela; se um item que falta está visível na lista de baixo, arrasta para o quadrado.
-2. Se não achou, rola a lista por até `phaseSec` segundos (padrão 17) em cada direção; equipamentos alternam esquerda/direita continuamente e invertem antes se a lista parecer parada (3 leituras iguais). Personagens percorrem as rodadas configuradas e, se ainda faltar alguém, reiniciam a varredura. Cada passo usa `scrollStop`: personagens movem 190 ms, equipamentos 600 ms; ambos ficam parados 110 ms no fim. Antes de ler após cada rolagem, espera 125 ms para personagens e 120 ms para equipamentos. Personagens fazem uma pausa de 0,5 s ao fim de cada rodada. A partir da 2ª rodada aceita carta com subtítulo ilegível (exceto alvos `strict`: Batman e Caçador de Marte). O `notSub` de um alvo aceita alternativas separadas por `|`.
+2. Se não achou, rola a lista por até `phaseSec` segundos (padrão 17) para personagens e `equipmentPhaseSec` segundos (padrão 25) para equipamentos antes de inverter; ambos também invertem antes se a lista parecer parada (3 leituras iguais). Personagens percorrem as rodadas configuradas e, se ainda faltar alguém, reiniciam a varredura. Cada passo usa `scrollStop`: personagens movem 190 ms, equipamentos 600 ms; ambos ficam parados 110 ms no fim. Antes de ler após cada rolagem, espera 125 ms para personagens e 120 ms para equipamentos. Personagens fazem uma pausa de 0,5 s ao fim de cada rodada. A partir da 2ª rodada aceita carta com subtítulo ilegível (exceto alvos `strict`: Batman e Caçador de Marte). O `notSub` de um alvo aceita alternativas separadas por `|`.
 3. **Personagens, antes de arrastar:** confirma o nome e a posição num quadro **novo** (a lista pode ter mexido). Se não confere, nunca usa a posição antiga: volta a ler e tenta novamente; após 3 falhas, informa que segue verificando.
 4. **Arrasto do personagem:** segura 0,9 s parado na carta, sobe reto até 40% da altura (350 ms, saindo da faixa da lista para não ler como rolagem), vai ao quadrado (450 ms) e fica parado 0,4 s antes de soltar.
 5. Depois de arrastar confere se a carta saiu da lista. Se ainda houver outro alvo à vista, tenta esse também; senão continua rolando de onde parou. Tentativas não confirmadas são repetidas enquanto o processo estiver ativo.
 6. Se o alvo não aparecer após as rodadas, **personagens**: se o quadrado tem algo lido que não é o nome de outro personagem conhecido, assume que já está certo (quem está no time some da lista) e guarda `debug/personagem_N_assumido_*`; se não, reinicia a varredura e continua tentando.
 
 **Equipamentos** têm particularidades:
-- Aguarda 2 s ao entrar na aba. Lê as duas metades da lista e procura a chave, alternativas e palavras do nome completo; aceita um erro isolado de OCR na chave somente quando uma palavra de contexto do mesmo cartão também bate. Se a leitura dividida não localizar o item, tenta a faixa inteira da lista. Antes de arrastar, confirma o nome em um quadro recente e relê o quadrado de destino; se o item já estiver equipado, pula o gesto. As durações de segurar, mover e soltar do gesto de equipagem são reduzidas a um terço; a rolagem da lista e a pausa para o jogo registrar cada tentativa não mudam. Após o arrasto, também confere a faixa de estado/modal. Se perder o seletor e reconhecer a tela de detalhes ou o lobby, reabre os equipamentos do mesmo personagem e retoma a conferência do arrasto pendente.
+- Aguarda a lista aparecer e estabilizar (limite de 1,2 s) ao entrar na aba. Lê primeiro a metade esquerda da lista; só lê a direita se nenhum item pendente aparecer. Procura chave, alternativas e palavras do nome completo; aceita um erro isolado de OCR na chave somente quando uma palavra de contexto do mesmo cartão também bate. Antes de arrastar, confirma o nome em um quadro recente e relê o quadrado de destino; se o item já estiver equipado, pula o gesto. As durações de segurar, mover e soltar do gesto de equipagem são reduzidas a um terço; a rolagem da lista não muda. Depois do arrasto, espera dois quadros novos confirmarem o item (máximo de 900 ms) em vez de aguardar pausas fixas de 900 + 700 ms. Se perder o seletor e reconhecer a tela de detalhes ou o lobby, reabre os equipamentos do mesmo personagem e retoma a conferência do arrasto pendente.
 - O item que o próprio personagem já usa pode **sumir da lista**, mas isso sozinho não confirma a equipagem. O quadrado precisa mostrar o nome esperado ou uma arte visual que corresponda com confiança à referência daquele item.
-- A cada tentativa alterna 4 gestos: arrastar direto; arrastar em dois trechos; tocar no item e depois no quadrado; arrastar em dois trechos por outra altura. O contato e o movimento aumentam gradualmente até um limite após várias voltas. A contagem persiste entre as novas varreduras do mesmo personagem. Guarda `debug/equip_tentativa*`.
+- A cada tentativa alterna 4 gestos: arrastar direto; arrastar em dois trechos; arrastar em dois trechos por outra altura; tocar no item e depois no quadrado (mais lento, por último). O contato e o movimento aumentam gradualmente até um limite após várias voltas. A contagem persiste entre as novas varreduras do mesmo personagem. Guarda `debug/equip_tentativa*`.
 - Se o jogo abrir uma janela de confirmação, toca em `SIM`, `CONFIRMAR`, `EQUIPAR`, `TROCAR`, `MOVER`, `SUBSTITUIR` ou `OK` (`debug/equip_janela_*`). Se a leitura parcial falhar, relê a tela inteira; em uma tela conhecida fora do seletor, reabre os equipamentos do mesmo personagem.
 - A busca não encerra após um número fixo de gestos: repete enquanto o processo estiver ativo e só sai da aba quando dois quadros diferentes confirmam os três quadrados. A confirmação aceita o nome pelo OCR ampliado ou a arte visual esperada; referências pequenas em `assets/equipment/` são comparadas com a arte do slot e precisam vencer as outras referências por margem mínima. Um slot apenas ocupado, sem nome nem arte identificados, nunca conta como equipamento correto.
 - **Item errado no quadrado**: o bot conhece as chaves de todos os equipamentos dos dois times. Se um quadrado mostra o nome de OUTRO equipamento conhecido, isso **nunca** conta como feito; o item certo é arrastado por cima (`debug/equip_item_errado*`).
@@ -389,7 +392,7 @@ Código existente mas **sem uso** hoje: `Heur.ballFast()` (a bolinha usa `Snap.b
 ### `Perf` (`debug/perf.txt`)
 Medição de tempo (não muda o comportamento). A cada 15 s acrescenta um bloco com, por etiqueta, quantidade, média e máximo (cada bloco é uma janela de 15 s). O cabeçalho traz `overhead_toque_med` e `idade_quadro_med`. Passou de 1 MB, o arquivo vira `perf_old.txt`.
 
-Etiquetas: `capture_gap`, `capture_copy`, `frame_age`, `ocr WxH`, `snap`, `power`, `watch_power`, `ping_profile`, `ping_gap`, `gesture_overhead`, `gesture_overhead_burst`, `gesture_overhead_batch`. A leitura delas está no Anexo A do `PLANO_PERFORMANCE.md`.
+Etiquetas: `capture_gap`, `capture_copy`, `frame_age`, `ocr WxH`, `snap`, `power`, `watch_power`, `ping_profile`, `ping_gap`, `gesture_overhead`, `gesture_overhead_burst`, `gesture_overhead_batch`, `equipment_ocr_left`, `equipment_ocr_right`, `equipment_attempt`, `equipment_scroll`, `equipment_list_ready`, `equipment_transition`. As seis últimas medem busca, gesto e mudança de tela dos equipamentos. A leitura das métricas gerais está no Anexo A do `PLANO_PERFORMANCE.md`.
 
 ### `Session` (`debug/sessao_<inicio>.txt`)
 Contadores desde que o app abriu, gravados no máximo 1 vez por minuto (e ao parar), sobrescrevendo o arquivo. Chaves: `lutas`, `pausas`, `combate_ms`, `poder1`/`poder2`/`poder3` e `poderN_travado`, `mini_<TIPO>_ok`/`_falso` (PING_PONG, SETA, TOQUE, BARRA), `mini_BARRA_forma`, `watchdog`, `tela_desconhecida`, `time_morto` e o `ritmo` (lutas/min).

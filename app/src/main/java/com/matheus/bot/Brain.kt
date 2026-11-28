@@ -19,6 +19,9 @@ import kotlin.random.Random
 
 /** Os minigames dos especiais. A decisão de qual é fica toda em Brain.miniOf (um único lugar). */
 private enum class Mini { PING_PONG, SETA, TOQUE, BARRA }
+private enum class MenuPrep { CONTINUAR, LOBBY_SOBREVIVENCIA }
+private enum class RoulettePermit { SCREEN_RECOGNIZED, LUTAR_PREINIT }
+data class BrainDebugSnapshot(val currentScreen: String, val expectedScreen: String, val attempt: String)
 
 private enum class Sc { COMBATE, AVANCAR, CONTINUAR, FECHAR, CONFIRMA, LOBBY_MORTO, LOBBY_VIVO, ROLETA, HOME, EQUIPE_VAZIA, DETALHE, DESCONHECIDA }
 
@@ -51,6 +54,8 @@ class Brain(
     private var stopAfter = false
     private var lastCenterTap = 0L
     private val powerPolicy = PowerPolicy(cfg)
+    /** Evita reiniciar o relógio se o reconhecimento oscilar COMBATE -> DESCONHECIDA -> COMBATE. */
+    private var powerTimerStarted = false
     private var lastInfo = 0L
     @Volatile private var lastEvCheck = 0L
     private var tossDebug = 0
@@ -80,7 +85,10 @@ class Brain(
     private fun guardOn() { teamGuardUntil = now() + 90_000L }
     private fun guardOff() { teamGuardUntil = 0L }
     private var spinDebug = 0
-    private val swap = TeamSwap(cap, text, cfg, { paused }) { b, tag -> saveDebug(b, tag) }.also { it.say = say; it.artLog = { l -> artLog(l) } }
+    private val swap = TeamSwap(cap, text, cfg, { paused }) { b, tag -> saveDebug(b, tag) }.also {
+        it.say = { message -> trying(message); say(message) }
+        it.artLog = { l -> artLog(l) }
+    }
     private var lastHud = 0.0
     private var lastPur = 0.0
     private val evBusy = AtomicBoolean(false)
@@ -92,7 +100,67 @@ class Brain(
     private var lastShape = 0L
     /** Janela em que um minigame pode aparecer: logo depois de o bot usar um poder (1, 2 ou 3). */
     @Volatile private var evWindowUntil = 0L
-    private fun markPower() { evWindowUntil = now() + 8000 }
+    private fun markPower() {
+        evWindowUntil = now() + 8000
+        android.util.Log.d("Brain", "Pré-início minigames: ultimate")
+    }
+    /** A partida pode abrir uma roleta depois do combate; a expectativa só acelera a leitura, nunca autoriza o arrasto. */
+    @Volatile private var rouletteExpectedUntil = 0L
+    @Volatile private var team1ExpectedUntil = 0L
+    @Volatile private var team1ProbeUntil = 0L
+    @Volatile private var menuPrep: MenuPrep? = null
+    @Volatile private var menuPrepUntil = 0L
+    @Volatile private var menuPrepProbeUntil = 0L
+    @Volatile private var debugCurrentScreen = "Aguardando Play"
+    @Volatile private var debugAttempt = "Parado"
+    private val team1Triggers = setOf("JOGAR", "SOBREVIVENTE")
+    private val rouletteTriggers = setOf("LUTAR", "REPETIR")
+    private fun prepareTeam1(trigger: String) {
+        team1ExpectedUntil = now() + 60_000L
+        team1ProbeUntil = now() + 5000L
+        android.util.Log.d("Brain", "Pré-início seleção da equipe 1: $trigger")
+    }
+    private fun prepareContinue(trigger: String) {
+        menuPrep = MenuPrep.CONTINUAR
+        menuPrepUntil = now() + 30_000L
+        menuPrepProbeUntil = now() + 5000L
+        android.util.Log.d("Brain", "Pré-início tela CONTINUAR: $trigger")
+    }
+    private fun prepareSurvivalLobby(trigger: String) {
+        menuPrep = MenuPrep.LOBBY_SOBREVIVENCIA
+        menuPrepUntil = now() + 30_000L
+        menuPrepProbeUntil = now() + 5000L
+        android.util.Log.d("Brain", "Pré-início lobby da Sobrevivência: $trigger")
+    }
+    private fun prepareRoulette(trigger: String) {
+        rouletteExpectedUntil = now() + 15 * 60_000L
+        android.util.Log.d("Brain", "Pré-início roleta: $trigger")
+    }
+    private fun rouletteExpected(): Boolean = now() < rouletteExpectedUntil
+    /** Indícios fortes suficientes para reconhecer a tela da roleta sem depender de uma expectativa anterior. */
+    private fun rouletteScreenRecognized(s: Screen): Boolean =
+        s.has("GIRE") || s.has("SORTEAR") ||
+            (s.has("RODA", yMax = 0.35f) && s.hasAny("RECOMPENSAS", "PARTIDA"))
+
+    /** A tela pode cortar o título; estes indícios fracos só valem dentro do fluxo armado por LUTAR/REPETIR. */
+    private fun roulettePartialCue(s: Screen): Boolean =
+        s.hasAny("GIRE", "SORTEAR", "RODA", "RECOMPENSAS") || s.has("PARTIDA", yMax = 0.25f)
+
+    val debugSnapshot: BrainDebugSnapshot
+        get() {
+            val pending = ArrayList<String>(4)
+            if (now() < team1ExpectedUntil) pending += "Seleção da equipe 1"
+            if (now() < menuPrepUntil) pending += when (menuPrep) {
+                MenuPrep.CONTINUAR -> "CONTINUAR"
+                MenuPrep.LOBBY_SOBREVIVENCIA -> "Lobby da Sobrevivência"
+                null -> ""
+            }
+            if (now() < evWindowUntil) pending += "Minigame após ultimate"
+            if (rouletteExpected()) pending += "Roleta após LUTAR/REPETIR"
+            return BrainDebugSnapshot(debugCurrentScreen, pending.filter { it.isNotEmpty() }.joinToString(" + ").ifEmpty { "Nenhuma" }, debugAttempt)
+        }
+
+    private fun trying(action: String) { debugAttempt = action }
 
     private var barDebug = 0
     /** Última detecção da forma da barra (ainda não confirmada) e quando foi. Só vira minigame se aparecer 2x seguidas no mesmo lugar. */
@@ -118,6 +186,14 @@ class Brain(
     fun start() {
         paused = false
         idleMark = now(); stuckN = 0
+        powerTimerStarted = false
+        // Play sempre recomeça a navegação pelo estado visível da tela, sem reaproveitar uma roleta esperada antiga.
+        last = null
+        rouletteExpectedUntil = 0L
+        team1ExpectedUntil = 0L; team1ProbeUntil = 0L
+        menuPrep = null; menuPrepUntil = 0L; menuPrepProbeUntil = 0L
+        debugCurrentScreen = "Indefinida"
+        trying("Procurando Home e Sobrevivente")
         if (job?.isActive != true) {
             fights = 0; unknown = 0; deadVotes = 0; last = null; stopAfter = false
             job = scope.launch { loop() }
@@ -126,7 +202,7 @@ class Brain(
         say("Rodando")
     }
 
-    fun pause() { paused = true; say("Pausado") }
+    fun pause() { paused = true; trying("Pausado"); say("Pausado") }
     fun stop() { job?.cancel(); watcherJob?.cancel(); Session.flush(debugDir, force = true) }
 
     private fun now() = System.currentTimeMillis()
@@ -165,7 +241,8 @@ class Brain(
                         (last == Sc.DESCONHECIDA && lastPur > 0.25)))
                     if (fightish) {
                         // Com evidência fraca, de 1 em 1 s confere pelo texto se não é um menu de verdade (AVANÇAR, FECHAR...).
-                        if (!strict && now() - lastProbe > 1000) {
+                        val probeGap = if (rouletteExpected() && noCombat > 0) 200L else 1000L
+                        if (!strict && now() - lastProbe > probeGap) {
                             lastProbe = now()
                             menuTick(bmp, g, probe = true)
                             if (last != Sc.COMBATE && last != Sc.DESCONHECIDA) continue
@@ -177,7 +254,8 @@ class Brain(
                         // Continua batendo (inofensivo) e só de ~1 s em 1 s pergunta ao OCR se apareceu um botão
                         // (AVANÇAR, FECHAR...), sem mexer no estado se a tela não for reconhecida.
                         noCombat++
-                        if (now() - lastProbe > 1000) { lastProbe = now(); menuTick(bmp, g, probe = true) }
+                        val probeGap = if (rouletteExpected()) 200L else 1000L
+                        if (now() - lastProbe > probeGap) { lastProbe = now(); menuTick(bmp, g, probe = true) }
                         if (last == Sc.COMBATE) combo(g, bmp.width, bmp.height)   // se o OCR achou um menu, `last` mudou
                     } else {
                         menuTick(bmp, g)
@@ -236,20 +314,110 @@ class Brain(
         if (sc == last) return
         if (last == Sc.COMBATE && combatStart > 0) { Session.add("combate_ms", now() - combatStart); combatStart = 0L }
         if (sc == Sc.AVANCAR) { fights++; Session.inc("lutas") }
-        if (sc == Sc.COMBATE) { powerPolicy.resetTimer(now()); combatStart = now() }
+        // O temporizador do poder 1 é por luta: não deixa o tempo gasto em resultado/recompensa
+        // acumular e disparar o poder 1 no começo da luta seguinte. DESCONHECIDA fica de fora
+        // para tolerar oscilações curtas do reconhecimento durante o combate.
+        if (sc == Sc.AVANCAR || sc == Sc.CONTINUAR || sc == Sc.FECHAR || sc == Sc.CONFIRMA || sc == Sc.LOBBY_MORTO) {
+            powerTimerStarted = false
+        }
+        if (sc == Sc.COMBATE) {
+            if (!powerTimerStarted) {
+                powerPolicy.resetTimer(now())
+                powerTimerStarted = true
+            }
+            combatStart = now()
+        }
+        if (sc == Sc.ROLETA) rouletteExpectedUntil = 0L
+        if (sc == Sc.EQUIPE_VAZIA || sc == Sc.LOBBY_VIVO || sc == Sc.LOBBY_MORTO || sc == Sc.HOME) {
+            team1ExpectedUntil = 0L
+            team1ProbeUntil = 0L
+        }
+        if (sc == Sc.LOBBY_VIVO || sc == Sc.LOBBY_MORTO || sc == Sc.HOME) {
+            menuPrep = null
+            menuPrepUntil = 0L
+            menuPrepProbeUntil = 0L
+        }
+        if (sc == Sc.LOBBY_MORTO || sc == Sc.HOME) rouletteExpectedUntil = 0L
         if (sc == Sc.LOBBY_VIVO || sc == Sc.COMBATE || sc == Sc.AVANCAR || sc == Sc.CONTINUAR || sc == Sc.CONFIRMA || sc == Sc.ROLETA) guardOff()
         unknown = 0
         if (sc != Sc.DESCONHECIDA) stuckN = 0
         say("$sc | lutas: $fights")
         last = sc
+        debugCurrentScreen = when (sc) {
+            Sc.COMBATE -> "Combate"
+            Sc.AVANCAR -> "Resultado da luta"
+            Sc.CONTINUAR -> "Vitória / recompensa"
+            Sc.FECHAR -> "Janela de recompensa"
+            Sc.CONFIRMA -> "Confirmação de recebimento"
+            Sc.LOBBY_MORTO -> "Lobby: equipe derrotada"
+            Sc.LOBBY_VIVO -> "Lobby da Sobrevivência"
+            Sc.ROLETA -> "Roleta"
+            Sc.HOME -> "Home"
+            Sc.EQUIPE_VAZIA -> "Seleção da equipe 1"
+            Sc.DETALHE -> "Detalhes do personagem"
+            Sc.DESCONHECIDA -> "Tela não reconhecida"
+        }
+        trying("Reconheceu ${debugCurrentScreen.lowercase()}")
     }
 
-    private suspend fun tapW(g: BotAccessibilityService, w: Word, bmp: Bitmap) = g.tap(w.cx * bmp.width, w.cy * bmp.height)
+    private suspend fun tapW(g: BotAccessibilityService, w: Word, bmp: Bitmap) {
+        val label = TextVision.norm(w.text).split(' ').firstOrNull().orEmpty()
+        if (label in team1Triggers) prepareTeam1("botão $label")
+        if (label in rouletteTriggers) prepareRoulette("botão $label")
+        when (label) {
+            "AVANCAR" -> prepareContinue("botão AVANÇAR")
+            "CONTINUAR" -> if (!stopAfter) prepareSurvivalLobby("botão CONTINUAR")
+        }
+        trying("Tocando $label")
+        g.tap(w.cx * bmp.width, w.cy * bmp.height)
+    }
     private suspend fun tapPoint(g: BotAccessibilityService, bmp: Bitmap, fx: Float, fy: Float) = g.tap(fx * bmp.width, fy * bmp.height)
 
     // ---------------- Menus (leitura de texto) ----------------
     private suspend fun menuTick(bmp: Bitmap, g: BotAccessibilityService, probe: Boolean = false) {
-        val s = text.read(bmp)
+        trying(if (last == null) "Procurando Home e Sobrevivente" else "Lendo menu")
+        // Após Sobrevivente, usa OCR de meia tela (onde ficam o título e o botão da equipe). Isso encurta a leitura
+        // durante a transição; se não aparecer em 5 s, volta automaticamente ao OCR completo normal.
+        val s = if (now() < team1ExpectedUntil && now() < team1ProbeUntil) {
+            val quick = text.read(bmp, 0f, 0f, 1f, 0.50f)
+            if (quick.has("CRIE SUA EQUIPE")) {
+                createInitialTeam(g)
+                return
+            }
+            trying("Aguardando a tela da equipe 1")
+            delay(60)
+            return
+        } else if (now() < menuPrepUntil && now() < menuPrepProbeUntil) {
+            val prep = menuPrep
+            val quick = when (prep) {
+                MenuPrep.CONTINUAR -> text.read(bmp, 0.20f, 0.68f, 0.90f, 1f)
+                MenuPrep.LOBBY_SOBREVIVENCIA -> text.read(bmp, 0.28f, 0.25f, 0.98f, 0.98f)
+                null -> text.read(bmp)
+            }
+            val targetFound = when (prep) {
+                MenuPrep.CONTINUAR -> quick.find("CONTINUAR", yMin = 0.75f) != null
+                MenuPrep.LOBBY_SOBREVIVENCIA -> quick.find("LUTAR", 0.45f, 0.78f, 0.30f, 0.65f) != null ||
+                    quick.find("REPETIR", 0.45f, 0.78f, 0.30f, 0.65f) != null ||
+                    (quick.find("EQUIPE", yMin = 0.7f) != null && quick.find("RECEBER", yMin = 0.7f) != null)
+                null -> true
+            }
+            if (targetFound) {
+                menuPrep = null
+                menuPrepUntil = 0L
+                menuPrepProbeUntil = 0L
+                quick
+            } else {
+                trying(when (prep) {
+                    MenuPrep.CONTINUAR -> "Aguardando a tela CONTINUAR"
+                    MenuPrep.LOBBY_SOBREVIVENCIA -> "Aguardando o lobby da Sobrevivência"
+                    null -> "Lendo menu"
+                })
+                delay(60)
+                return
+            }
+        } else {
+            text.read(bmp)
+        }
         val avancar = s.find("AVANCAR", yMin = 0.7f)
         val continuar = s.find("CONTINUAR", yMin = 0.75f)
         // Popup "NOVA CARTA" (item ganho na roleta do Coringa etc.): o botão FECHAR fica embaixo do popup.
@@ -267,8 +435,8 @@ class Brain(
                 enter(Sc.CONFIRMA); tapW(g, receber, bmp); stopAfter = true; delay(1500)
             }
             fechar != null -> { enter(Sc.FECHAR); tapW(g, fechar, bmp); delay(800) }
-            avancar != null -> { enter(Sc.AVANCAR); tapW(g, avancar, bmp); delay(800) }
-            continuar != null -> { enter(Sc.CONTINUAR); tapW(g, continuar, bmp); delay(800) }
+            avancar != null -> { enter(Sc.AVANCAR); tapW(g, avancar, bmp); delay(100) }
+            continuar != null -> { enter(Sc.CONTINUAR); tapW(g, continuar, bmp); delay(100) }
             // Tela de detalhes do personagem (abriu sem querer): tem EQUIPAMENTO + MELHORIAS DE SUPORTE / NÍVEL ATUAL / CRÍTICO.
             // Fecha tocando no MEIO do personagem (o quadrado com o modelo 3d, à esquerda), abaixo do painel flutuante do bot.
             // A montagem de times trata essa tela sozinha (TeamSwap.openEquip), por isso isto só roda fora dela.
@@ -287,41 +455,38 @@ class Brain(
                 }
             }
             receber != null && equipe != null -> lobby(bmp, g, lutar, receber)
-            !guarded && receber == null && (s.has("GIRE") || s.has("SORTEAR") || s.has("RODA", yMax = 0.35f) || s.has("RECOMPENSAS", yMax = 0.35f)) -> {
-                spinWheel(bmp, g)
-            }
             sobrev != null && s.hasAny("BATALHA", "COLECAO", "LOJA") -> {
                 enter(Sc.HOME)
                 if (stopAfter) { say("Ciclo terminado."); paused = true }
-                else { guardOn(); tapW(g, sobrev, bmp); delay(1500) }
+                else { guardOn(); tapW(g, sobrev, bmp); delay(100) }
+            }
+            !guarded && receber == null && rouletteScreenRecognized(s) -> {
+                spinWheel(bmp, g, RoulettePermit.SCREEN_RECOGNIZED)
             }
             s.has("CRIE SUA EQUIPE") -> {
-                enter(Sc.EQUIPE_VAZIA)
-                say("Montando o time 1...")
-                showUi(false)
-                val err = try { guardOn(); delay(700); swap.createTeam1(g) } finally { showUi(true); guardOff() }
-                if (err == null) say("Time 1 pronto (personagens e equipamentos). Seguindo.")
-                else {
-                    say("$err. Vou reler a tela e tentar continuar.")
-                    last = null
-                    deadVotes = 0
-                    delay(1000)
-                }
+                createInitialTeam(g)
             }
             else -> {
-                if (probe) return   // só uma espiada durante a luta: tela não reconhecida = continua em combate
+                if (probe) {
+                    // Na saída da luta, o OCR geral pode não ler o texto cortado da roleta. Consulta a faixa do topo
+                    // em alta frequência enquanto essa transição estiver armada; sem confirmação, não faz gesto algum.
+                    if (rouletteExpected() && !guarded && receber == null) {
+                        val top = text.read(bmp, 0.15f, 0f, 0.85f, 0.32f)
+                        if (roulettePartialCue(top) || roulettePartialCue(s)) {
+                            spinWheel(bmp, g, RoulettePermit.LUTAR_PREINIT)
+                        }
+                    }
+                    return   // tela não reconhecida = continua em combate
+                }
                 if (stopAfter) {
                     enter(Sc.DESCONHECIDA); unknown++
                     coringa(bmp, g, s)
                 } else {
-                    // O texto da roleta fica cortado no topo da tela e o OCR geral costuma não ler.
-                    // Segunda leitura só da faixa de cima (só em tela desconhecida, para não pesar).
-                    val top = text.read(bmp, 0.15f, 0f, 0.85f, 0.32f)
-                    // "PARTIDA" (fim da frase "...RECOMPENSAS DA PARTIDA!") costuma ser a única parte legível do texto cortado da roleta;
-                    // vale só aqui (tela que nenhum outro botão reconheceu) e só no topo da tela.
-                    if (!guarded && receber == null && (top.hasAny("GIRE", "RODA", "SORTEAR", "RECOMPENSAS") ||
-                        top.has("PARTIDA", yMax = 0.25f) || s.has("PARTIDA", yMax = 0.25f))) {
-                        spinWheel(bmp, g)
+                    // A leitura da faixa superior para roleta só roda se LUTAR/REPETIR armou esse fluxo.
+                    val top = if (rouletteExpected() && !guarded && receber == null)
+                        text.read(bmp, 0.15f, 0f, 0.85f, 0.32f) else null
+                    if (top != null && (roulettePartialCue(top) || roulettePartialCue(s))) {
+                        spinWheel(bmp, g, RoulettePermit.LUTAR_PREINIT)
                     } else {
                         enter(Sc.DESCONHECIDA)
                         unknown++
@@ -344,12 +509,29 @@ class Brain(
         delay(60)
     }
 
+    private suspend fun createInitialTeam(g: BotAccessibilityService) {
+        enter(Sc.EQUIPE_VAZIA)
+        trying("Montando a equipe 1")
+        say("Montando o time 1...")
+        showUi(false)
+        val err = try { guardOn(); delay(100); swap.createTeam1(g) } finally { showUi(true); guardOff() }
+        if (err == null) say("Time 1 pronto (personagens e equipamentos). Seguindo.")
+        else {
+            say("$err. Vou reler a tela e tentar continuar.")
+            last = null
+            deadVotes = 0
+            delay(1000)
+        }
+    }
+
     /** Roleta: arrasto rápido para a esquerda (a seta do jogo aponta para a esquerda). */
     private suspend fun spinSwipe(bmp: Bitmap, g: BotAccessibilityService): Boolean =
         g.swipe(bmp.width * 0.74f, bmp.height * 0.62f, bmp.width * 0.20f, bmp.height * 0.62f, 200)
 
-    private suspend fun spinWheel(bmp: Bitmap, g: BotAccessibilityService) {
+    private suspend fun spinWheel(bmp: Bitmap, g: BotAccessibilityService, permit: RoulettePermit) {
+        if (permit == RoulettePermit.LUTAR_PREINIT && !rouletteExpected()) return
         enter(Sc.ROLETA)
+        trying("Girando a roleta")
         if (spinDebug < 5) { saveDebug(bmp, "roleta_disparou"); spinDebug++ }   // para conferir se a roleta disparou numa tela que não era a dela
         val first = spinSwipe(bmp, g)
         // Segurança: 2º giro logo depois (o 1º pode não pegar). Se o combate já apareceu, não gira de novo.
@@ -469,15 +651,20 @@ class Brain(
         val strongDead = xBtn && xCards
         val lutar: Word? = if (strongDead) null
             else lutarTxt ?: if (!xDead && ringVisible(bmp)) Word("LUTAR", 0.61f, 0.47f, 0.2f, 0.2f) else null
+        // A meta concluída tem prioridade mesmo se o time também morreu: segue pelo botão de receber.
+        if (cfg.fightTarget > 0 && fights >= cfg.fightTarget) {
+            deadVotes = 0
+            trying("Meta atingida: parando e recebendo")
+            say("Meta de lutas atingida: parar e receber")
+            tapW(g, receber, bmp)
+            delay(900)
+            return
+        }
         if (lutar != null) {
             deadVotes = 0
             enter(Sc.LOBBY_VIVO)
-            if (cfg.fightTarget > 0 && fights >= cfg.fightTarget) {
-                say("Meta de lutas atingida: parar e receber")
-                tapW(g, receber, bmp)
-            } else {
-                tapW(g, lutar, bmp)
-            }
+            trying("Equipe viva: iniciando próxima luta")
+            tapW(g, lutar, bmp)
             delay(900)
         } else {
             // Sem o botão LUTAR: confirma por 3 pontos antes de concluir "time morto". Cada validador (X do botão, caveira nas cartas)
@@ -488,6 +675,7 @@ class Brain(
             if (deadVotes >= 3) {
                 enter(Sc.LOBBY_MORTO)
                 if (team == 1) {
+                    trying("Equipe 1 derrotada: preparando equipe 2")
                     Session.inc("time_morto")
                     say("Time 1 morreu. Trocando para o time 2...")
                     showUi(false)
@@ -553,6 +741,7 @@ class Brain(
             val kind = miniOf(ev)
             if (kind != null) {
                 miniNow = kind.name
+                trying("Executando minigame ${kind.name.lowercase()}")
                 watcherHold = true
                 val acted: Boolean = try {
                     when (kind) {
@@ -623,17 +812,18 @@ class Brain(
         val slot = powerPolicy.select(reading, now()) ?: return false
         perceived = null
         markPower()
+        trying("Usando ultimate; aguardando minigame")
         // Invalida texto antigo antes do toque. evAfter será atualizado ao terminar o gesto para descartar também
         // OCRs que já estavam em andamento com quadros anteriores ao especial.
         evScreen = null
         evAt = 0L
         lastEvCheck = 0L
-        g.tap(w * slot.xFraction, h * 0.905f)
+        val gestureSent = g.tap(w * slot.xFraction, h * 0.905f)
         evAfter = now()
         evScreen = null
         evAt = 0L
         lastEvCheck = 0L
-        powerPolicy.recordAction(slot, now())
+        if (gestureSent) powerPolicy.recordAction(slot, now())
         return true
     }
 
@@ -665,7 +855,7 @@ class Brain(
     /** Intervalo entre leituras do texto do evento: rápido logo depois de usar um poder (minigame provável), lento no resto. */
     private fun evGap(): Long = if (now() < evWindowUntil) 10L else 300L
 
-    /** Lê o texto do evento em segundo plano (no máximo uma leitura por vez, a cada ~0,15 s). */
+    /** Lê só a faixa do evento em segundo plano, reduzida para 640 px para classificar o minigame mais rápido. */
     private fun scanEvent(bmp: Bitmap, capturedAt: Long = now()) {
         if (capturedAt < evAfter) return
         if (now() - lastEvCheck < evGap()) return
@@ -673,7 +863,9 @@ class Brain(
         lastEvCheck = now()
         scope.launch {
             try {
-                val result = text.read(bmp, 0.50f, 0.15f, 0.95f, 0.33f)
+                // O recorte é pequeno e o texto do evento é grande; 640 px mantém as letras legíveis
+                // e corta a maior parte dos pixels que o OCR precisa processar nos quadros de combate.
+                val result = text.read(bmp, 0.50f, 0.15f, 0.95f, 0.33f, maxWidth = 640)
                 if (capturedAt >= evAfter) {
                     evScreen = result
                     evAt = capturedAt
@@ -689,6 +881,7 @@ class Brain(
      * antes o bot só olhava o poder depois de uma fila inteira de arrastos.
      */
     private suspend fun combo(g: BotAccessibilityService, w: Int, h: Int) {
+        trying("Executando combo")
         val th = cfg.powerPct / 100.0
         val total = cfg.comboSwipes
         val batch = cfg.comboBatch.coerceIn(1, 4)
@@ -720,7 +913,10 @@ class Brain(
             // e sai na hora se apareceu um minigame ou um poder carregou. Se o vigia não estiver rodando, pede a leitura do texto.
             if (!evBusy.get() && now() - lastEvCheck >= evGap()) cap.latest()?.let { scanEvent(it) }
             if (eventReady() || barReady()) return
-            val c = freshPower(th)
+            // Cada bloco padrão tem 2 arrastos. Dá um microintervalo para o vigia publicar o quadro
+            // atualizado e tenta a ultimate antes de disparar o próximo bloco (2 + 2 + 2...).
+            if (n >= 2 && done < total) delay(30L)
+            val c = freshPower(th, maxAgeMs = if (n >= 2) 100L else 300L)
             if (c != null && useReadyPower(c, g, w, h)) return
         }
         if (cfg.block && !paused) g.block(w, h, 350)
@@ -740,9 +936,9 @@ class Brain(
         cfg.barGame && barConfirmed != null && now() - barConfirmedAt < 800 && now() >= evBlockUntil
 
     /** Poderes: usa a leitura do vigia se tiver até 300 ms; senão lê o quadro mais recente. Formato de Heur.power. */
-    private fun freshPower(th: Double): BooleanArray? {
+    private fun freshPower(th: Double, maxAgeMs: Long = 300L): BooleanArray? {
         val p = perceived
-        if (p != null && now() - p.ts < 300) return p.power
+        if (p != null && now() - p.ts < maxAgeMs) return p.power
         val b = cap.latest() ?: return null
         return Perf.time("power") { Heur.power(b, th, 0.04) }
     }
@@ -976,9 +1172,9 @@ class Brain(
     }
 
     /**
-     * PING PONG (texto do jogo: "TOQUE PARA ARREMESSAR"): UM toque só, na hora em que o marcador passa pelo quadrado branco do centro
-     * da barra (ampulheta). Em vez de um atraso fixo, o bot ACOMPANHA o marcador:
-     *  1) A cada quadro lê a faixa da barra e guarda, por linha, o menor brilho já visto (o fundo parado). O marcador é o que aparece
+     * PING PONG (texto do jogo: "TOQUE PARA ARREMESSAR"): UM toque só, na hora em que a agulha horizontal passa pelo centro
+     * da ampulheta. Em vez de um atraso fixo, o bot ACOMPANHA a agulha:
+     *  1) A cada quadro lê a faixa horizontal e guarda, por coluna, o menor brilho já visto (o fundo parado). O marcador é o que aparece
      *     de brilhante por cima desse fundo (Heur.pingProfile + pingMarker). Funciona para qualquer seta/linha clara que se mova.
      *  2) Com 3 posições seguidas na mesma direção tira a velocidade e calcula quanto falta para chegar ao centro.
      *  3) Se ele vai PARA o centro, prevê a chegada, compensa o atraso do toque aprendido e toca.
@@ -1023,7 +1219,7 @@ class Brain(
             frames++
             if (y != null) { ts.add(tf); ys.add(y) }
             if (rec) {
-                log.append("${tf - t0}ms y=${if (y != null) "%.3f".format(y) else "-"}\n")
+                log.append("${tf - t0}ms x=${if (y != null) "%.3f".format(y) else "-"}\n")
                 if (saved < 40 && frames % 2 == 0) { savePingCrop(b, "pp${k}_%02d_${tf - t0}ms".format(saved)); saved++ }
             }
             val m = ys.size
@@ -1032,10 +1228,10 @@ class Brain(
                 val ya = ys[m - 3]; val yb = ys[m - 2]; val yc = ys[m - 1]
                 val span = tc - ta
                 if ((yb - ya) * (yc - yb) > 0f && span in 1L..300L) {   // mesma direção nos 3 pontos e pontos próximos no tempo
-                    val v = (yc - ya) / (span / 1000f)               // proporção da altura por segundo
-                    val toward = (Heur.PING_CENTER_Y - yc) * v > 0f
+                    val v = (yc - ya) / (span / 1000f)               // proporção da largura por segundo
+                    val toward = (Heur.PING_CENTER_X - yc) * v > 0f
                     if (toward && kotlin.math.abs(v) >= 0.05f) {
-                        val remaining = (Heur.PING_CENTER_Y - yc) / v - (now() - tc) / 1000f - lead / 1000f
+                        val remaining = (Heur.PING_CENTER_X - yc) / v - (now() - tc) / 1000f - lead / 1000f
                         if (rec) log.append("  v=%.3f falta=%.3f s\n".format(v, remaining))
                         if (remaining <= 0.12f) {
                             if (remaining > 0f) delay((remaining * 1000f).toLong())
@@ -1044,7 +1240,7 @@ class Brain(
                             vTap = v
                             idxTap = ys.size
                             // O toque sai em paralelo: o bot continua lendo quadros para ver QUANDO o marcador cruza o centro de verdade.
-                            tapJob = scope.launch { if (!paused) g.tap(w * 0.565f, h * 0.48f) }
+                            tapJob = scope.launch { if (!paused) g.tap(w * Heur.PING_CENTER_X, h * 0.50f) }
                             tapped = true
                             why = "v=%.2f".format(v)
                             break
@@ -1055,7 +1251,7 @@ class Brain(
             if (ys.isEmpty() && now() - t0 > 2500) { why = "sem marcador"; break }
         }
         if (!tapped && !paused) {
-            g.tap(w * 0.565f, h * 0.48f)   // último recurso: um toque (não achou o marcador ou não alinhou a tempo)
+            g.tap(w * Heur.PING_CENTER_X, h * 0.50f)   // último recurso: um toque (não achou o marcador ou não alinhou a tempo)
             if (why.isEmpty()) why = "tempo esgotado"
         }
         // Registro do acerto: depois do toque, 600 ms de quadros para ver quando o marcador cruzou o centro de verdade.
@@ -1079,8 +1275,8 @@ class Brain(
             tj.join()
             var cross = -1L
             for (i in maxOf(idxTap - 1, 0) until ys.size - 1) {
-                val a = ys[i] - Heur.PING_CENTER_Y
-                val c2 = ys[i + 1] - Heur.PING_CENTER_Y
+                val a = ys[i] - Heur.PING_CENTER_X
+                val c2 = ys[i + 1] - Heur.PING_CENTER_X
                 if (a * c2 <= 0f && ys[i + 1] != ys[i]) {
                     cross = ts[i] + ((ts[i + 1] - ts[i]) * (-a / (c2 - a))).toLong()
                     break
@@ -1093,7 +1289,7 @@ class Brain(
                 cfg.pingLearnedLeadMs = (lead - adjustment).coerceIn(0L, 400L).toInt()
             }
             val linha = "${java.util.Date()} modo=auto lead=${lead}ms atrasoToque=${ovMed ?: -1}ms " +
-                "v=${"%.3f".format(vTap)} yNoPedido=${"%.3f".format(yEst)} " +
+                "v=${"%.3f".format(vTap)} xNoPedido=${"%.3f".format(yEst)} " +
                 (if (cross >= 0) "cruzouApos=${cross - tReq}ms erroPrevisao=$error" else "cruzou=nao_visto") + "\n"
             runCatching { File(debugDir, "pingpong_acertos.txt").appendText(linha) }
             if (rec) log.append(linha)
@@ -1107,10 +1303,10 @@ class Brain(
         delay(if (sampled) 600L else 1200L)
     }
 
-    /** Posição (proporção da altura da tela) da maior mancha que ficou mais brilhante que o fundo; null se não há marcador. */
+    /** Posição horizontal (proporção da largura da tela) da mancha móvel mais brilhante que o fundo. */
     private fun pingMarker(prof: FloatArray, bg: FloatArray): Float? {
         var bestMass = 0f
-        var bestY = 0f
+        var bestPos = 0f
         var i = 0
         while (i < prof.size) {
             if (prof[i] - bg[i] >= 0.15f) {
@@ -1118,18 +1314,18 @@ class Brain(
                 var mass = 0f
                 var wy = 0f
                 while (j < prof.size && prof[j] - bg[j] >= 0.15f) { val d = prof[j] - bg[j]; mass += d; wy += d * (j + 0.5f); j++ }
-                if (mass > bestMass) { bestMass = mass; bestY = wy / mass }
+                if (mass > bestMass) { bestMass = mass; bestPos = wy / mass }
                 i = j
             } else i++
         }
         if (bestMass < 0.35f) return null
-        return Heur.PING_Y0 + bestY / prof.size * (Heur.PING_Y1 - Heur.PING_Y0)
+        return Heur.PING_X0 + bestPos / prof.size * (Heur.PING_X1 - Heur.PING_X0)
     }
 
-    /** Grava só a faixa da barra (pequena e rápida) para a gente conferir o movimento depois. */
+    /** Grava só a faixa horizontal da agulha para conferir o movimento depois. */
     private fun savePingCrop(b: Bitmap, tag: String) {
         runCatching {
-            val c = Bitmap.createBitmap(b, (0.50f * b.width).toInt(), (0.22f * b.height).toInt(), (0.16f * b.width).toInt(), (0.56f * b.height).toInt())
+            val c = Bitmap.createBitmap(b, (Heur.PING_X0 * b.width).toInt(), (Heur.PING_Y0 * b.height).toInt(), ((Heur.PING_X1 - Heur.PING_X0) * b.width).toInt(), ((Heur.PING_Y1 - Heur.PING_Y0) * b.height).toInt())
             saveDebug(c, tag, 70)
             c.recycle()
         }

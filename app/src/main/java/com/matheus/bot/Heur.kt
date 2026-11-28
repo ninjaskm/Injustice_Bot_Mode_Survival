@@ -346,16 +346,16 @@ object Heur {
         return out
     }
 
-    /** PING PONG: faixa da tela com a barra (ampulheta) e a altura do quadrado branco do centro, em proporção da tela (medidas no print). */
-    const val PING_X0 = 0.54f
-    const val PING_X1 = 0.625f
-    const val PING_Y0 = 0.26f
-    const val PING_Y1 = 0.74f
-    const val PING_CENTER_Y = 0.50f
+    /** PING PONG: faixa horizontal da agulha e centro da ampulheta (medidas na imagem de referência). */
+    const val PING_X0 = 0.40f
+    const val PING_X1 = 0.75f
+    const val PING_Y0 = 0.47f
+    const val PING_Y1 = 0.52f
+    const val PING_CENTER_X = 0.565f
 
     /**
-     * Perfil da barra do PING PONG: para cada uma de `bins` faixas horizontais (de cima para baixo, cobrindo PING_Y0..PING_Y1),
-     * a fração de pixels brilhantes (prata/branco/lavanda) na largura da barra. Recorta antes de converter, então é barato.
+     * Perfil do PING PONG: para cada uma de `bins` colunas (esquerda para direita, cobrindo PING_X0..PING_X1),
+     * a fração de pixels brilhantes na faixa da agulha. Recorta antes de converter, então é barato.
      */
     fun pingProfile(bmp: Bitmap, bins: Int): FloatArray {
         val x0 = (PING_X0 * bmp.width).toInt().coerceIn(0, bmp.width - 2)
@@ -365,12 +365,13 @@ object Heur {
         val crop = Bitmap.createBitmap(bmp, x0, y0, x1 - x0, y1 - y0)
         val rgba = Mat(); Utils.bitmapToMat(crop, rgba); crop.recycle()
         val gray = Mat(); Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
-        val m = Mat(); Imgproc.threshold(gray, m, 150.0, 1.0, Imgproc.THRESH_BINARY)
-        val rows = Mat(); Core.reduce(m, rows, 1, Core.REDUCE_AVG, CvType.CV_32F)
-        val small = Mat(); Imgproc.resize(rows, small, Size(1.0, bins.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+        // A agulha da referência é azul/ciano; em escala de cinza fica abaixo do branco da interface.
+        val m = Mat(); Imgproc.threshold(gray, m, 95.0, 1.0, Imgproc.THRESH_BINARY)
+        val cols = Mat(); Core.reduce(m, cols, 0, Core.REDUCE_AVG, CvType.CV_32F)
+        val small = Mat(); Imgproc.resize(cols, small, Size(bins.toDouble(), 1.0), 0.0, 0.0, Imgproc.INTER_AREA)
         val out = FloatArray(bins)
         small.get(0, 0, out)
-        rgba.release(); gray.release(); m.release(); rows.release(); small.release()
+        rgba.release(); gray.release(); m.release(); cols.release(); small.release()
         return out
     }
 

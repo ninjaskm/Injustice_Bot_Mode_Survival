@@ -33,10 +33,18 @@ class BotConfig(ctx: Context) {
         get() = p.getBoolean("block", false)
         set(v) = p.edit().putBoolean("block", v).apply()
 
-    /** Poder 3 (ult). Desligado por padrão. */
-    var ult: Boolean
-        get() = p.getBoolean("ult", false)
-        set(v) = p.edit().putBoolean("ult", v).apply()
+    /** Poderes habilitados. O poder 3 preserva a preferência antiga `ult` em instalações existentes. */
+    var usePower1: Boolean
+        get() = p.getBoolean("usePower1", true)
+        set(v) = p.edit().putBoolean("usePower1", v).apply()
+
+    var usePower2: Boolean
+        get() = p.getBoolean("usePower2", true)
+        set(v) = p.edit().putBoolean("usePower2", v).apply()
+
+    var usePower3: Boolean
+        get() = p.getBoolean("usePower3", p.getBoolean("ult", false))
+        set(v) = p.edit().putBoolean("usePower3", v).apply()
 
     /** Usa o poder 1 se ficar N segundos sem o poder 2. 0 = nunca. */
     var power1AfterSec: Int
@@ -109,4 +117,9 @@ class BotConfig(ctx: Context) {
     var phaseSec: Int
         get() = p.getInt("phaseSec", 17)
         set(v) = p.edit().putInt("phaseSec", v).apply()
+
+    /** Equipamentos: segundos arrastando para um lado antes de inverter a busca ping-pong. */
+    var equipmentPhaseSec: Int
+        get() = p.getInt("equipmentPhaseSec", 25)
+        set(v) = p.edit().putInt("equipmentPhaseSec", v).apply()
 }

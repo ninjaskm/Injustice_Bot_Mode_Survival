@@ -68,12 +68,6 @@ class TeamSwap(
     private val rBack = floatArrayOf(0f, 0.8f, 1f, 1f)         // CANCELAR / VOLTAR
     private val rConfirm = floatArrayOf(0.4f, 0.05f, 1f, 0.5f) // CLASSIFICAR / SUBSTITUIÇÕES / CONFIRMAR ALTERAÇÕES
 
-    /**
-     * Quanto tempo cada rodada de arrastos dura antes de parar e analisar de novo (configurável no app, `phaseSec`; era 50 s fixos).
-     * Uma rodada também termina antes se a lista parar de andar (chegou ao fim naquela direção).
-     */
-    private val phaseMs: Long get() = cfg.phaseSec.coerceIn(3, 120) * 1000L
-
     /** Parada (lista solta, sem arrastar) antes de analisar de novo ao fim de cada rodada. */
     private val settleMs = 500L
 
@@ -125,13 +119,43 @@ class TeamSwap(
     private fun matchesInList(wd: Word, t: Target): Boolean =
         matches(wd, t) || (t.listAlt != null && t.listAlt.split('|').any { wd.text.contains(it) })
 
-    /**
-     * Leitura da lista de equipamentos em duas metades. O recorte mantém mais resolução nas letras pequenas das cartas.
-     */
-    private suspend fun readListBoosted(b: Bitmap): Screen {
+    /** Lê primeiro a metade esquerda e só analisa a direita se nenhum alvo pendente aparecer. */
+    private suspend fun readGearListBoosted(b: Bitmap, pending: List<Target>): Screen {
+        var startedAt = System.nanoTime()
         val left = text.read(b, 0f, 0.58f, 0.56f, 0.97f)
+        Perf.addUs("equipment_ocr_left", (System.nanoTime() - startedAt) / 1000)
+        if (pending.any { findGearName(left, it, yMin = equipLayout.stripMinY) != null }) return left
+        startedAt = System.nanoTime()
         val right = text.read(b, 0.44f, 0.58f, 1f, 0.97f)
+        Perf.addUs("equipment_ocr_right", (System.nanoTime() - startedAt) / 1000)
         return Screen(left.words + right.words)
+    }
+
+    /** Espera a lista aparecer e parar de mudar, com limite para não deixar uma transição travar o ciclo. */
+    private suspend fun waitEquipmentListReady(maxMs: Long = 1200L) {
+        val startedAt = System.nanoTime()
+        val end = now() + maxMs
+        var previous: Set<String>? = null
+        var stable = 0
+        var lastFrame: Bitmap? = null
+        while (currentCoroutineContext().isActive && !isPaused() && now() < end) {
+            val frame = cap.latestFrame()
+            if (frame == null || frame.first === lastFrame) { delay(20); continue }
+            lastFrame = frame.first
+            val screen = text.read(frame.first, 0f, 0.58f, 1f, 0.97f)
+            val sig = listSig(screen)
+            val before = previous
+            if (before != null && sameList(sig, before)) {
+                stable++
+                if (stable >= 1) {
+                    Perf.addUs("equipment_list_ready", (System.nanoTime() - startedAt) / 1000)
+                    return
+                }
+            } else stable = 0
+            previous = sig
+            delay(60)
+        }
+        Perf.addUs("equipment_list_ready", (System.nanoTime() - startedAt) / 1000)
     }
 
     /** O artefato está no quadrado de destino `idx`? Não aceita o mesmo item em outro quadrado como concluído. */
@@ -219,8 +243,8 @@ class TeamSwap(
 
     /**
      * Reconhece equipamento pelo texto completo quando a chave curta foi lida com um erro de OCR.
-     * Exige a chave (ou uma variação de uma letra) e pelo menos uma palavra do nome no mesmo cartão,
-     * para não confundir itens que compartilham "Divino do Quarto Mundo".
+     * Exige a chave (ou seu alias de OCR) e outra palavra do nome no mesmo cartão, para não confundir itens
+     * que compartilham "Divino do Quarto Mundo" ou usam nomes de família como "LexCorp".
      */
     private fun findGearName(s: Screen, t: Target, yMin: Float): Word? {
         val direct = findName(s, t, yMin = yMin)?.takeIf { line ->
@@ -235,8 +259,13 @@ class TeamSwap(
         for (anchor in candidates) {
             val nearby = candidates.filter { abs(it.cx - anchor.cx) <= 0.065f && abs(it.cy - anchor.cy) <= 0.10f }
             val tokens = nearby.flatMap { it.text.split(' ') }.filter { it.isNotBlank() }
-            val keySeen = tokens.any { closeOcrToken(it, key) }
-            val contextSeen = labelTokens.any { expected -> expected != key && tokens.any { closeOcrToken(it, expected) } }
+            val aliases = t.alt?.split('|')?.map { TextVision.norm(it) }.orEmpty()
+            val keySeen = tokens.any { token ->
+                closeOcrToken(token, key) || aliases.any { alias -> closeOcrToken(token, alias) }
+            }
+            val contextSeen = labelTokens.any { expected ->
+                expected != key && expected !in aliases && tokens.any { closeOcrToken(it, expected) }
+            }
             val anotherGearSeen = allGearKeys.any { other -> other != t.key && tokens.any { it.contains(other) } }
             if (keySeen && contextSeen && !anotherGearSeen) return anchor
         }
@@ -386,7 +415,7 @@ class TeamSwap(
     /**
      * Completa os 3 quadrados. Para cada personagem que falta:
      *  1) Primeiro só ANALISA a tela, parado. Se algum dos que faltam está na lista, arrasta (segurando) para o quadrado.
-     *  2) Se não achou, 1ª rodada: arrasta a lista para a ESQUERDA, lendo a tela a cada passo, por `phaseMs`.
+     *  2) Se não achou, 1ª rodada: arrasta a lista para a ESQUERDA, lendo a tela a cada passo, pelo tempo configurado para o tipo de lista.
      *  3) Acabou o tempo (ou a lista parou de andar): personagens fazem as rodadas finitas; equipamentos invertem
      *     a direção continuamente (ping-pong), sem pausa longa, até localizar o item.
      *  4) Acabou a 3ª rodada: para, analisa e começa outra varredura se ainda faltar algo.
@@ -441,17 +470,18 @@ class TeamSwap(
                     val expectedArt = !knownWrong && shouldCheckArt && EquipmentArt.matches(b, list[i].key, lay.slotX[i])
                     if (!knownWrong && (expectedText || expectedArt)) done[i] = true
                 }
-                if (done.all { it }) return null
+                if (done.all { it } && dragged < 0) return null
             }
             // Enquanto rola, lê só a lista. Parado, combina as duas metades da lista com o OCR dos quadrados já feito acima;
             // após um arrasto, acrescenta uma faixa de estado para verificar modal ou mudança de tela.
             val rolling = phaseStart >= 0 && dragged < 0
+            val pendingTargets = list.filterIndexed { index, _ -> !done[index] }
             val s = when {
-                lay.staysInList && rolling -> readListBoosted(b)
+                lay.staysInList && rolling -> readGearListBoosted(b, pendingTargets)
                 lay.staysInList -> {
                     // No primeiro scan, priorize as cartas visíveis e os quadrados já lidos; evite OCR da tela inteira.
                     // Depois de arrastar, acrescente uma faixa de estado para detectar confirmação/modal ou saída do seletor.
-                    val items = readListBoosted(b)
+                    val items = readGearListBoosted(b, pendingTargets)
                     val state = if (dragged >= 0) text.read(b, 0.15f, 0.15f, 1f, 0.82f) else null
                     Screen(equipmentSlots!!.words + items.words + (state?.words ?: emptyList()))
                 }
@@ -490,7 +520,10 @@ class TeamSwap(
                 if (ok != null) {
                     debug(b, "equip_janela")
                     g.tap(ok.cx * b.width, ok.cy * b.height)
-                    delay(900)
+                    waitTextAfterGesture(1500) { after ->
+                        (isEquipmentPicker(after) && after.words.none { it.text in dialogOk && it.cy in 0.25f..0.80f && it.cx in 0.20f..0.80f }) ||
+                            isEquipmentDetails(after) || isTeamLobby(after)
+                    }
                     continue
                 }
                 // Um OCR transitório não deve abandonar a busca. Confirma a tela inteira e, se saiu do seletor,
@@ -568,7 +601,7 @@ class TeamSwap(
                 if (lay.staysInList) {
                     val latest = cap.latest()
                     if (latest == null) continue
-                    var freshList = readListBoosted(latest)
+                    var freshList = readGearListBoosted(latest, listOf(t))
                     var freshWord = findGearName(freshList, t, lay.stripMinY)
                     if (freshWord == null) {
                         val fullStrip = text.read(latest, 0f, lay.stripMinY, 1f, 0.97f)
@@ -636,7 +669,8 @@ class TeamSwap(
                     val move = equipGestureMs(moveMs)
                     say("Equipando ${t.label} no quadrado ${i + 1} (tentativa ${attemptCounts[i]})")
                     val occupiedTarget = slotOccupied(dragScreen, i, lay)
-                    if (occupiedTarget) {
+                    val gestureStartedAt = System.nanoTime()
+                    val dispatched = if (occupiedTarget) {
                         // Se o espaço já contém um artefato, não toque nele: isso selecionava/abria o item errado.
                         // Use somente arrastos para substituir o que está equipado.
                         when (v) {
@@ -648,10 +682,16 @@ class TeamSwap(
                     } else when (v) {
                         0 -> g.drag(sx, sy, ex, ey, hold, move, equipGestureMs(500L + ciclo * 200L)) // segura e arrasta direto
                         1 -> g.dragVia(sx, sy, sx, dragFrame.height * 0.52f, ex, ey, hold, equipGestureMs(400L + ciclo * 100L), equipGestureMs(500L + ciclo * 100L), equipGestureMs(500L + ciclo * 200L))
-                        2 -> { g.tap(sx, sy); delay(800L + ciclo * 200L); g.tap(ex, ey) }           // slot vazio: tenta tocar no item e no destino
-                        else -> g.dragVia(sx, sy, sx, dragFrame.height * 0.56f, ex, ey, hold, equipGestureMs(500L + ciclo * 100L), equipGestureMs(650L + ciclo * 100L), equipGestureMs(700L + ciclo * 200L))
+                        2 -> g.dragVia(sx, sy, sx, dragFrame.height * 0.56f, ex, ey, hold, equipGestureMs(500L + ciclo * 100L), equipGestureMs(650L + ciclo * 100L), equipGestureMs(700L + ciclo * 200L))
+                        else -> { g.tap(sx, sy); delay(800L + ciclo * 200L); g.tap(ex, ey) }        // tentativa por toque, só depois dos arrastos
                     }
-                    delay(900)
+                    if (dispatched) {
+                        waitEquipmentPlacement(list[i], i, lay) // a máquina marca como feito na leitura principal seguinte
+                    } else {
+                        say("O Android cancelou o gesto de ${t.label}; vou tentar outra vez.")
+                        delay(80)
+                    }
+                    Perf.addUs("equipment_attempt", (System.nanoTime() - gestureStartedAt) / 1000)
                     cap.latest()?.let { debug(it, "equip_tentativa${attemptCounts[i]}_${t.key}") }
                 } else if (substitutionMode && attemptCounts[i] == 1L) {
                     // Na tela de substituição, tenta primeiro um arrasto direto da carta para o espaço morto.
@@ -661,7 +701,7 @@ class TeamSwap(
                     // (assim o jogo não lê como rolagem lateral) e só depois vai até o quadrado, onde fica parado antes de soltar.
                     g.dragVia(sx, sy, sx, b.height * 0.40f, ex, ey, dragHoldMs, 350L, 450L, 650L)
                 }
-                delay(if (lay.staysInList || substitutionMode) 700L else 400L) // deixa o arrasto assentar
+                if (!lay.staysInList) delay(if (substitutionMode) 700L else 400L)
                 dragged = i  // confirma na próxima leitura (a carta tem que ter saído da lista)
                 // A lista mudou (a carta saiu): zera a comparação de "parou de andar", mas continua na mesma rodada e direção.
                 if (phaseStart >= 0) phaseStart = now()
@@ -723,7 +763,9 @@ class TeamSwap(
                 say("Passo grande demais (poucas cartas em comum). Reduzindo o passo.")
             }
             lastSig = sig
-            if (now() - phaseStart > phaseMs || stuck >= 3) {
+            val directionDurationSec = if (lay.staysInList) cfg.equipmentPhaseSec else cfg.phaseSec
+            val directionDurationMs = directionDurationSec.coerceIn(3, 120) * 1000L
+            if (now() - phaseStart > directionDurationMs || stuck >= 3) {
                 // Fim da rodada (tempo ou fim da lista): inverte logo a direção dos equipamentos; a leitura após cada gesto
                 // já inclui o tempo curto para a lista assentar. Personagens mantêm a pausa entre rodadas.
                 val dirTxt = if (phaseDirs[phase] > 0) "direita" else "esquerda"
@@ -746,9 +788,11 @@ class TeamSwap(
             val toX = b.width * (mid - half)
             val mvMs = if (lay.staysInList) equipScrollMoveMs else charScrollMoveMs
             val hdMs = charScrollHoldMs
+            val scrollStartedAt = System.nanoTime()
             if (dir > 0) g.scrollStop(toX, y, fromX, y, mvMs, hdMs)
             else g.scrollStop(fromX, y, toX, y, mvMs, hdMs)
             delay(if (lay.staysInList) equipScrollSettleMs else charSettleMs)
+            if (lay.staysInList) Perf.addUs("equipment_scroll", (System.nanoTime() - scrollStartedAt) / 1000)
         }
         return if (isPaused()) "Troca pausada" else "Troca cancelada"
     }
@@ -808,6 +852,33 @@ class TeamSwap(
             }
             delay(70)
         }
+        return null
+    }
+
+    /** Aguarda um quadro capturado depois do último gesto antes de decidir a próxima ação. */
+    private suspend fun waitTextAfterGesture(
+        timeoutMs: Long, region: FloatArray? = null, pred: (Screen) -> Boolean,
+    ): Pair<Bitmap, Screen>? {
+        val startedAt = System.nanoTime()
+        val end = now() + timeoutMs
+        val afterGesture = now()
+        var lastFrame: Bitmap? = cap.latestFrame()?.first
+        while (currentCoroutineContext().isActive && !isPaused() && now() < end) {
+            val frame = cap.latestFrame()
+            if (frame == null || frame.first === lastFrame || frame.second < afterGesture) {
+                delay(40)
+                continue
+            }
+            lastFrame = frame.first
+            val s = if (region == null) text.read(frame.first)
+            else text.read(frame.first, region[0], region[1], region[2], region[3])
+            if (pred(s)) {
+                Perf.addUs("equipment_transition", (System.nanoTime() - startedAt) / 1000)
+                return frame.first to s
+            }
+            delay(40)
+        }
+        Perf.addUs("equipment_transition", (System.nanoTime() - startedAt) / 1000)
         return null
     }
 
@@ -914,10 +985,10 @@ class TeamSwap(
                     isDetail(cur.second) -> {
                         // Quadrados de equipamento (do seu print): x ~0,67 / 0,77 / 0,87 e y ~0,50. O toque no 1º abre a escolha.
                         g.tap(cur.first.width * 0.666f, cur.first.height * 0.50f)
-                        waitText(4000) { isPicker(it) }?.let { return it }
+                        waitTextAfterGesture(1800) { isPicker(it) }?.let { return it }
                     }
                     else -> {   // lobby: espera a animação acabar e toca na carta do personagem
-                        delay(1000)
+                        delay(120)
                         val b0 = cap.latest()
                         if (b0 != null) {
                             if (tries == 0L) debug(b0, "equip_lobby_antes${idx + 1}")   // como o lobby estava antes do 1º toque
@@ -937,7 +1008,16 @@ class TeamSwap(
                                 g.tap(b0.width * (lobbyCardX[idx.coerceIn(0, 2)] + dx), b0.height * ty, if (long) 450L else 40L)
                             }
                             tries++
-                            delay(1300)
+                            val opened = waitTextAfterGesture(1800) { isPicker(it) || isDetail(it) }
+                            if (opened != null) {
+                                when {
+                                    isPicker(opened.second) -> return opened
+                                    isDetail(opened.second) -> {
+                                        g.tap(opened.first.width * 0.666f, opened.first.height * 0.50f)
+                                        waitTextAfterGesture(1800) { isPicker(it) }?.let { return it }
+                                    }
+                                }
+                            }
                             if (tries <= 6L) cap.latest()?.let { debug(it, "equip_tap${idx + 1}_n${tries}") }
                         } else delay(900)
                     }
@@ -963,12 +1043,13 @@ class TeamSwap(
         while (!isPaused()) {
             val b = cap.latest()
             if (b == null) { delay(200); continue }
-            val s = text.read(b)
+            val footer = text.read(b, 0f, 0.78f, 1f, 1f)
             // O lobby tem CANCELAR também; confirme RECEBER + EQUIPE antes de qualquer toque para não sair dele.
-            if (isTeamLobby(s)) return true
+            if (footer.has("RECEBER", yMin = 0.7f) && footer.has("EQUIPE", yMin = 0.7f)) return true
 
-            val detail = s.has("EQUIPAMENTO") && s.hasAny("SUPORTE", "MELHORIAS", "NIVEL ATUAL", "CRITICO")
-            val back = s.find("CANCELAR", yMin = 0.82f) ?: s.find("VOLTAR", yMin = 0.82f)
+            val back = footer.find("CANCELAR", yMin = 0.82f) ?: footer.find("VOLTAR", yMin = 0.82f)
+            val upper = text.read(b, 0f, 0.08f, 1f, 0.72f)
+            val detail = upper.has("EQUIPAMENTO") && upper.hasAny("SUPORTE", "MELHORIAS", "NIVEL ATUAL", "CRITICO")
             if (back != null) {
                 say(if (detail) "Detalhes do personagem: voltando ao lobby..." else "Equipamentos: voltando ao lobby...")
                 g.tap(back.cx * b.width, back.cy * b.height)
@@ -981,7 +1062,10 @@ class TeamSwap(
                 delay(700)
                 continue
             }
-            delay(700)
+            val next = waitTextAfterGesture(1800) { nextScreen ->
+                isTeamLobby(nextScreen) || (!detail && isEquipmentDetails(nextScreen))
+            }
+            if (next != null && isTeamLobby(next.second)) return true
         }
         return false
     }
@@ -1014,29 +1098,52 @@ class TeamSwap(
     /** Lê cada quadrado em resolução ampliada para melhorar o OCR do nome do equipamento. */
     private suspend fun readEquipmentSlots(bmp: Bitmap, count: Int, lay: Layout): Screen {
         val words = ArrayList<Word>()
-        for (i in 0 until count) {
-            val cx = lay.slotX[i.coerceIn(0, 2)]
-            val l = (cx - 0.085f).coerceAtLeast(0f)
-            val r = (cx + 0.085f).coerceAtMost(1f)
-            val t = (lay.slotBand.start - 0.045f).coerceAtLeast(0f)
-            val b = (lay.slotBand.endInclusive + 0.045f).coerceAtMost(1f)
-            val x = (l * bmp.width).toInt().coerceIn(0, bmp.width - 1)
-            val y = (t * bmp.height).toInt().coerceIn(0, bmp.height - 1)
-            val w = ((r - l) * bmp.width).toInt().coerceIn(1, bmp.width - x)
-            val h = ((b - t) * bmp.height).toInt().coerceIn(1, bmp.height - y)
-            val crop = Bitmap.createBitmap(bmp, x, y, w, h)
-            val enlarged = Bitmap.createScaledBitmap(crop, w * 2, h * 2, true)
-            if (enlarged !== crop) crop.recycle()
-            try {
-                val read = text.read(enlarged)
-                words += read.words.map { word ->
-                    Word(word.text, l + word.cx * (r - l), t + word.cy * (b - t), word.w * (r - l), word.h * (b - t))
-                }
-            } finally {
-                enlarged.recycle()
-            }
-        }
+        for (i in 0 until count) words += readEquipmentSlot(bmp, i, lay).words
         return Screen(words)
+    }
+
+    private suspend fun readEquipmentSlot(bmp: Bitmap, idx: Int, lay: Layout): Screen {
+        val cx = lay.slotX[idx.coerceIn(0, 2)]
+        val l = (cx - 0.085f).coerceAtLeast(0f)
+        val r = (cx + 0.085f).coerceAtMost(1f)
+        val t = (lay.slotBand.start - 0.045f).coerceAtLeast(0f)
+        val b = (lay.slotBand.endInclusive + 0.045f).coerceAtMost(1f)
+        val x = (l * bmp.width).toInt().coerceIn(0, bmp.width - 1)
+        val y = (t * bmp.height).toInt().coerceIn(0, bmp.height - 1)
+        val w = ((r - l) * bmp.width).toInt().coerceIn(1, bmp.width - x)
+        val h = ((b - t) * bmp.height).toInt().coerceIn(1, bmp.height - y)
+        val crop = Bitmap.createBitmap(bmp, x, y, w, h)
+        val enlarged = Bitmap.createScaledBitmap(crop, w * 2, h * 2, true)
+        if (enlarged !== crop) crop.recycle()
+        try {
+            val read = text.read(enlarged)
+            return Screen(read.words.map { word ->
+                Word(word.text, l + word.cx * (r - l), t + word.cy * (b - t), word.w * (r - l), word.h * (b - t))
+            })
+        } finally {
+            enlarged.recycle()
+        }
+    }
+
+    /** Prossegue assim que dois quadros novos confirmarem o item; se não confirmar, espera no máximo 900 ms. */
+    private suspend fun waitEquipmentPlacement(target: Target, idx: Int, lay: Layout, maxMs: Long = 900L): Boolean {
+        val end = now() + maxMs
+        var lastFrame: Bitmap? = null
+        var hits = 0
+        while (currentCoroutineContext().isActive && !isPaused() && now() < end) {
+            val frame = cap.latestFrame()
+            if (frame == null || frame.first === lastFrame) { delay(20); continue }
+            lastFrame = frame.first
+            val slot = readEquipmentSlot(frame.first, idx, lay)
+            val wrong = wrongItemName(slot, target, idx, lay)
+            val expected = wrong == null &&
+                (slotHas(slot, target, idx, lay) || gearNameInSlot(slot, target, idx, lay) ||
+                    EquipmentArt.matches(frame.first, target.key, lay.slotX[idx]))
+            hits = if (expected) hits + 1 else 0
+            if (hits >= 2) return true
+            delay(20)
+        }
+        return false
     }
 
     /** Usa contexto de palavras próximas para tolerar pequenas falhas de OCR, mantendo a posição do quadrado. */
@@ -1064,8 +1171,8 @@ class TeamSwap(
                     delay(1200)
                     continue
                 }
-                // Aguarda a tela de equipamentos terminar a transição antes da primeira leitura ou gesto.
-                delay(2000)
+                // Espera a lista realmente aparecer e estabilizar; não bloqueia 2 s quando ela já está pronta.
+                waitEquipmentListReady()
                 var equipped = false
                 while (!equipped && !isPaused()) {
                     val error = pickAll(g, loadout[idx], lay = equipLayout, attemptCounts = attempts) {
@@ -1092,7 +1199,6 @@ class TeamSwap(
                     delay(1000)
                     continue
                 }
-                delay(800)   // deixa o lobby assentar antes de entrar no próximo personagem
                 characterDone = true
             }
             if (isPaused()) return "Equipamento pausado"

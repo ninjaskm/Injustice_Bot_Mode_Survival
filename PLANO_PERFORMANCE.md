@@ -68,7 +68,7 @@ Sem essas medições, os valores atuais são configurações de partida, não re
 | Uso do poder 2 depois de carregar | até ~1 s | ≤ 0,15 s |
 | Falso positivo de minigame no meio da luta | ocorre | ≈ 0 por luta |
 | Ping pong | sem medida | ≥ 9 acertos em 10 |
-| Montagem de time | trechos configuráveis de 3 a 120 s (padrão 17); equipamentos alternam a direção continuamente | ≤ 1 rodada de rolagem na maioria dos casos |
+| Montagem de time | personagens: trechos configuráveis de 3 a 120 s (padrão 17); equipamentos: até 25 s por direção, configurável de 3 a 120 s | ≤ 1 rodada de rolagem na maioria dos casos |
 | Versão de carta errada num quadrado | ocorre | 0 em 100 trocas |
 
 ---
@@ -266,6 +266,10 @@ Gravado a cada 15 s; cada bloco é uma janela. O cabeçalho traz `overhead_toque
 | `ping_profile` / `ping_gap` | perfil da barra do ping pong / intervalo entre quadros | `ping_gap` > 40 ms: poucos pontos para estimar a velocidade |
 | `gesture_overhead` | atraso do Android além da duração do gesto (toques e arrastos simples) | mediana > 80 ms: ver regra da Fase 3 |
 | `gesture_overhead_burst` / `_batch` | o mesmo para a rajada de toques e para o lote de arrastos | comparar o lote com o combo antigo |
+| `equipment_ocr_left` / `equipment_ocr_right` | custo da leitura das metades da lista; a direita só roda se a esquerda não achar item pendente | se a direita dominar, reorganizar a busca/ordem dos alvos |
+| `equipment_attempt` | arrasto/toque de equipagem até a confirmação ou o limite curto | confirmar que a checagem rápida reduz o tempo médio sem aumentar tentativas |
+| `equipment_scroll` | gesto de rolagem da lista mais a pausa de assentamento | separar o custo da navegação do OCR |
+| `equipment_list_ready` / `equipment_transition` | espera para lista estabilizar e para telas mudarem após gesto | comparar mediana e máximo antes de ajustar limites |
 
 Os limites da coluna da direita são pontos de partida; ajuste-os com o que o baseline mostrar.
 
