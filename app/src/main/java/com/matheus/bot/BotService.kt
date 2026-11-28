@@ -130,6 +130,7 @@ class BotService : Service() {
             return START_NOT_STICKY
         }
         CardArt.init(this)   // referências de arte das cartas (assets/cartas); se falhar, o bot segue só com o OCR
+        EquipmentArt.init(this) // referências de arte dos equipamentos; usadas só quando a confirmação por OCR falha
         wm = getSystemService(WindowManager::class.java)
         val b = wm.maximumWindowMetrics.bounds
         // O jogo é horizontal: captura sempre em paisagem (ex.: 2400x1080).

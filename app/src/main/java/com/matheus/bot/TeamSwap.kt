@@ -399,9 +399,11 @@ class TeamSwap(
      */
     private suspend fun pickAll(
         g: BotAccessibilityService, list: List<Target>, substitutionMode: Boolean = false, lay: Layout = charLayout,
+        attemptCounts: LongArray = LongArray(list.size),
+        recoverEquipmentPicker: suspend () -> Boolean = { false },
     ): String? {
         val done = BooleanArray(list.size)
-        val attempts = LongArray(list.size)
+        require(attemptCounts.size == list.size) { "attemptCounts precisa ter um contador por alvo" }
         if (!lay.staysInList) waitListStable()   // proteção de início: só começa com a lista parada
         var dragged = -1         // último personagem arrastado ainda não confirmado (confirma na próxima leitura)
         var phase = 0            // índice em phaseDirs: 0 = 1ª rodada (esquerda), 1 = direita, 2 = 3ª (esquerda); 3 = acabou
@@ -431,7 +433,14 @@ class TeamSwap(
                 text.read(b, 0.15f, 0.28f, 0.85f, 0.52f)
             else null
             if (equipmentSlots != null) {
-                for (i in list.indices) if (!done[i] && inSlot(equipmentSlots, list[i], i, lay)) done[i] = true
+                for (i in list.indices) {
+                    if (done[i]) continue
+                    val expectedText = inSlot(equipmentSlots, list[i], i, lay)
+                    val knownWrong = wrongItemName(equipmentSlots, list[i], i, lay) != null
+                    val shouldCheckArt = dragged < 0 || dragged == i
+                    val expectedArt = !knownWrong && shouldCheckArt && EquipmentArt.matches(b, list[i].key, lay.slotX[i])
+                    if (!knownWrong && (expectedText || expectedArt)) done[i] = true
+                }
                 if (done.all { it }) return null
             }
             // Enquanto rola, lê só a lista. Parado, combina as duas metades da lista com o OCR dos quadrados já feito acima;
@@ -467,7 +476,7 @@ class TeamSwap(
                         debug(b, "equip_item_errado_${k + 1}")
                         say("Quadrado ${k + 1} tem item errado ($wr): vou trocar por ${list[k].label}.")
                     }
-                    if (attempts[k] == 0L || attempts[k] % 4L == 0L)
+                    if (attemptCounts[k] == 0L || attemptCounts[k] % 4L == 0L)
                         say("Quadrado ${k + 1} ainda tem $wr; vou continuar tentando ${list[k].label}.")
                 }
             }
@@ -484,13 +493,26 @@ class TeamSwap(
                     delay(900)
                     continue
                 }
-                // Se a tela mudou ou o OCR falhou, espera e volta a reconhecer; não encerra a equipagem por uma leitura transitória.
-                if (s.has("CLASSIFICADO") || s.has("PONTUACAO")) offPicker = 0
+                // Um OCR transitório não deve abandonar a busca. Confirma a tela inteira e, se saiu do seletor,
+                // reabre o seletor do mesmo personagem antes de continuar a verificação do arrasto pendente.
+                if (isEquipmentPicker(s)) offPicker = 0
                 else {
                     offPicker++
                     if (offPicker >= 3) {
                         debug(b, "equip_tela_outra")
-                        say("Tela de equipamentos não reconhecida; tentando reconhecer de novo.")
+                        val fullScreen = text.read(b)
+                        when {
+                            isEquipmentPicker(fullScreen) -> {
+                                say("OCR parcial falhou; seletor confirmado na leitura completa. Retomando a conferência.")
+                                offPicker = 0
+                            }
+                            isEquipmentDetails(fullScreen) || isTeamLobby(fullScreen) -> {
+                                say("Saí do seletor; reabrindo os equipamentos deste personagem para continuar a busca.")
+                                if (recoverEquipmentPicker()) offPicker = 0
+                                else say("Ainda não reabriu o seletor; vou tentar novamente.")
+                            }
+                            else -> say("Tela ainda não reconhecida; aguardando e tentando recuperar o seletor.")
+                        }
                         offPicker = 0
                     }
                     delay(500)
@@ -511,7 +533,7 @@ class TeamSwap(
                     } else if (lay.staysInList) {
                         // Não confunda carta fora da área visível com item equipado. Se não há confirmação no espaço,
                         // o fluxo volta a procurar o item em toda a lista e tenta novamente quando encontrá-lo.
-                        if (attempts[d] % 4L == 0L) {
+                        if (attemptCounts[d] % 4L == 0L) {
                             debug(b, "equip_nao_confirmado")
                             say("${list[d].label} ainda não foi confirmado no quadrado ${d + 1}; vou tentar de novo.")
                         }
@@ -526,7 +548,7 @@ class TeamSwap(
             }
             if (done.all { it }) return null
 
-            // Personagens: texto + arte (findCard). Equipamentos: só texto, como antes.
+            // Personagens: texto + arte (findCard). Equipamentos: OCR do nome; a arte dos slots é usada na confirmação.
             val found = HashMap<Int, Word>()
             for (k in list.indices) {
                 if (done[k]) continue
@@ -558,7 +580,9 @@ class TeamSwap(
                         continue
                     }
                     val slotsNow = text.read(latest, 0.15f, 0.28f, 0.85f, 0.52f)
-                    if (inSlot(slotsNow, t, i, lay)) {
+                    val alreadyCorrect = inSlot(slotsNow, t, i, lay) ||
+                        (wrongItemName(slotsNow, t, i, lay) == null && EquipmentArt.matches(latest, t.key, lay.slotX[i]))
+                    if (alreadyCorrect) {
                         done[i] = true
                         debug(latest, "equip_${i + 1}_ja_equipado_antes_arrasto")
                         say("${t.label} já está equipado no quadrado ${i + 1}; seguindo para o próximo item.")
@@ -600,17 +624,17 @@ class TeamSwap(
                 val ex = lay.slotX[i.coerceIn(0, 2)] * dragFrame.width
                 val ey = lay.slotY * dragFrame.height
                 say("Arrastando ${t.label} para o quadrado ${i + 1}")
-                attempts[i]++
+                attemptCounts[i]++
                 if (lay.staysInList) {
                     // Equipamento: testa quatro gestos diferentes e repete o ciclo com mais tempo de contato se nenhum for confirmado.
                     // Cada tentativa salva um print do resultado para diagnóstico.
-                    val v = ((attempts[i] - 1) % 4).toInt()
-                    val ciclo = ((attempts[i] - 1) / 4).coerceAtMost(3L)
+                    val v = ((attemptCounts[i] - 1) % 4).toInt()
+                    val ciclo = ((attemptCounts[i] - 1) / 4).coerceAtMost(3L)
                     val holdMs = dragHoldMs + ciclo * 300L
                     val moveMs = dragMoveMs + ciclo * 200L
                     val hold = equipGestureMs(holdMs)
                     val move = equipGestureMs(moveMs)
-                    say("Equipando ${t.label} no quadrado ${i + 1} (tentativa ${attempts[i]})")
+                    say("Equipando ${t.label} no quadrado ${i + 1} (tentativa ${attemptCounts[i]})")
                     val occupiedTarget = slotOccupied(dragScreen, i, lay)
                     if (occupiedTarget) {
                         // Se o espaço já contém um artefato, não toque nele: isso selecionava/abria o item errado.
@@ -628,8 +652,8 @@ class TeamSwap(
                         else -> g.dragVia(sx, sy, sx, dragFrame.height * 0.56f, ex, ey, hold, equipGestureMs(500L + ciclo * 100L), equipGestureMs(650L + ciclo * 100L), equipGestureMs(700L + ciclo * 200L))
                     }
                     delay(900)
-                    cap.latest()?.let { debug(it, "equip_tentativa${attempts[i]}_${t.key}") }
-                } else if (substitutionMode && attempts[i] == 1L) {
+                    cap.latest()?.let { debug(it, "equip_tentativa${attemptCounts[i]}_${t.key}") }
+                } else if (substitutionMode && attemptCounts[i] == 1L) {
                     // Na tela de substituição, tenta primeiro um arrasto direto da carta para o espaço morto.
                     g.drag(sx, sy, ex, ey, 650L, 700L, 650L)
                 } else {
@@ -872,8 +896,8 @@ class TeamSwap(
      * do personagem (tem "EQUIPAMENTO" e os 3 quadrados); nesse caso toca no 1º quadrado de equipamento. Devolve a tela ou null.
      */
     private suspend fun openEquip(g: BotAccessibilityService, idx: Int, who: Target): Pair<Bitmap, Screen>? {
-        val isPicker = { s: Screen -> s.has("CLASSIFICADO") || s.has("PONTUACAO") }
-        val isDetail = { s: Screen -> s.has("EQUIPAMENTO") && (s.has("MELHORAR") || s.has("SUPORTE")) }
+        val isPicker = { s: Screen -> isEquipmentPicker(s) }
+        val isDetail = { s: Screen -> isEquipmentDetails(s) }
         val isLobby = { s: Screen -> s.has("RECEBER", yMin = 0.7f) && s.has("EQUIPE", yMin = 0.7f) && !s.has("CONFIRMAR") }
         // Olha em que tela está e faz o que falta. Se o toque no centro da carta não abre, tenta pontos alternativos continuamente
         // ponto da carta e guarda um print do que apareceu depois de cada toque (ver debug/equip_tap*): (dx, y, longo?).
@@ -930,6 +954,10 @@ class TeamSwap(
 
     private var openInfo = ""
 
+    private fun isEquipmentPicker(s: Screen) = s.has("CLASSIFICADO") || s.has("PONTUACAO")
+
+    private fun isEquipmentDetails(s: Screen) = s.has("EQUIPAMENTO") && s.hasAny("MELHORAR", "SUPORTE")
+
     /** Sai da seleção de equipamento e, se ela voltar aos detalhes do personagem, toca CANCELAR mais uma vez até chegar ao lobby. */
     private suspend fun exitToLobby(g: BotAccessibilityService): Boolean {
         while (!isPaused()) {
@@ -971,7 +999,8 @@ class TeamSwap(
             val s = readEquipmentSlots(frame.first, list.size, lay)
             for (i in list.indices) {
                 val wrong = wrongItemName(s, list[i], i, lay)
-                val matchesExpected = slotHas(s, list[i], i, lay) || gearNameInSlot(s, list[i], i, lay)
+                val matchesExpected = slotHas(s, list[i], i, lay) || gearNameInSlot(s, list[i], i, lay) ||
+                    (wrong == null && EquipmentArt.matches(frame.first, list[i].key, lay.slotX[i]))
                 // Ocupação sem nome reconhecido é inconclusiva: não autoriza sair com um possível item errado.
                 val acceptable = wrong == null && matchesExpected
                 hits[i] = if (acceptable) (hits[i] + 1).coerceAtMost(2) else (hits[i] - 1).coerceAtLeast(0)
@@ -1024,6 +1053,7 @@ class TeamSwap(
         for (idx in 0 until 3) {
             var characterDone = false
             var retries = 0
+            val attempts = LongArray(loadout[idx].size)
             while (!characterDone && !isPaused()) {
                 retries++
                 say("Equipando o personagem ${idx + 1} (tentativa $retries)...")
@@ -1038,7 +1068,9 @@ class TeamSwap(
                 delay(2000)
                 var equipped = false
                 while (!equipped && !isPaused()) {
-                    val error = pickAll(g, loadout[idx], lay = equipLayout)
+                    val error = pickAll(g, loadout[idx], lay = equipLayout, attemptCounts = attempts) {
+                        openEquip(g, idx, chars[idx]) != null
+                    }
                     if (error != null) {
                         if (isPaused()) return error
                         say("$error. Vou repetir a equipagem deste personagem.")
