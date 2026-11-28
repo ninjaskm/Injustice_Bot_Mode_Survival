@@ -387,12 +387,12 @@ class Brain(
         trying("Reconheceu ${debugCurrentScreen.lowercase()}")
     }
 
-    private suspend fun tapW(g: BotAccessibilityService, w: Word, bmp: Bitmap) {
+    private suspend fun tapW(g: BotAccessibilityService, w: Word, bmp: Bitmap, force: Boolean = false): Boolean {
         val label = TextVision.norm(w.text).split(' ').firstOrNull().orEmpty()
         val sinceLastTap = now() - lastMenuTapAt
-        if (label == lastMenuTapLabel && sinceLastTap in 0L..1200L) {
+        if (!force && label == lastMenuTapLabel && sinceLastTap in 0L..1200L) {
             trying("Aguardando a tela responder ao toque em $label")
-            return
+            return false
         }
         if (label in team1Triggers) prepareTeam1("botão $label")
         if (label in rouletteTriggers) prepareRoulette("botão $label")
@@ -403,7 +403,43 @@ class Brain(
         trying("Tocando $label")
         lastMenuTapLabel = label
         lastMenuTapAt = now()
-        if (!g.tap(w.cx * bmp.width, w.cy * bmp.height)) lastMenuTapAt = 0L
+        val sent = g.tap(w.cx * bmp.width, w.cy * bmp.height)
+        if (!sent) lastMenuTapAt = 0L
+        return sent
+    }
+
+    /** Toca um controle de menu, relê o quadro e repete uma vez se a tela de origem continuar confirmada. */
+    private suspend fun tapMenuVerified(
+        bmp: Bitmap,
+        g: BotAccessibilityService,
+        target: Word,
+        sourceStillVisible: (Screen) -> Boolean,
+        destinationVisible: (Screen) -> Boolean = { false },
+    ) {
+        tapW(g, target, bmp)
+        delay(600L)
+        var frame = cap.latest()
+        var observed = frame?.let { text.read(it) }
+        if (observed != null && destinationVisible(observed)) {
+            trying("Mudança de tela confirmada após ${target.text}")
+            return
+        }
+        if (observed == null || !sourceStillVisible(observed)) {
+            trying("Tela relida após ${target.text}; aguardando próxima etapa")
+            return
+        }
+
+        trying("${target.text} ainda visível; repetindo o toque uma vez")
+        val retryFrame = frame ?: bmp
+        tapW(g, target, retryFrame, force = true)
+        delay(600L)
+        frame = cap.latest()
+        observed = frame?.let { text.read(it) }
+        if (observed != null && (destinationVisible(observed) || !sourceStillVisible(observed))) {
+            trying("Mudança de tela confirmada após ${target.text}")
+        } else {
+            trying("${target.text} continua visível; vou reler e recuperar")
+        }
     }
 
     // ---------------- Menus (leitura de texto) ----------------
@@ -519,16 +555,33 @@ class Brain(
             // Confirmação do "Parar e receber": só age se reconhecer o texto de aviso (não existe EQUIPE aqui).
             receber != null && equipe == null &&
                 (s.has("OPTAR") || s.has("SAIR DO MODO") || s.has("TODAS AS RECOMPENSAS")) -> {
-                enter(Sc.CONFIRMA); tapW(g, receber, bmp); stopAfter = true; delay(1500)
+                enter(Sc.CONFIRMA)
+                tapMenuVerified(
+                    bmp, g, receber,
+                    sourceStillVisible = { it.find("RECEBER", yMin = 0.7f) != null },
+                    destinationVisible = { it.hasAny("RECOMPENSAS RECEBIDAS", "VOLTAR AO MENU", "CONTINUAR") },
+                )
+                stopAfter = true
             }
-            fechar != null -> { enter(Sc.FECHAR); tapW(g, fechar, bmp); delay(800) }
-            avancar != null -> { enter(Sc.AVANCAR); tapW(g, avancar, bmp); delay(100) }
-            continuar != null -> { enter(Sc.CONTINUAR); tapW(g, continuar, bmp); delay(100) }
+            fechar != null -> {
+                enter(Sc.FECHAR)
+                tapMenuVerified(bmp, g, fechar, sourceStillVisible = { it.find("FECHAR", yMin = 0.75f) != null })
+            }
+            avancar != null -> {
+                enter(Sc.AVANCAR)
+                tapMenuVerified(bmp, g, avancar, sourceStillVisible = { it.find("AVANCAR", yMin = 0.7f) != null })
+            }
+            continuar != null -> {
+                enter(Sc.CONTINUAR)
+                tapMenuVerified(bmp, g, continuar, sourceStillVisible = { it.find("CONTINUAR", yMin = 0.75f) != null })
+            }
             recompensa != null -> {
                 trying("Continuando pela tela de recompensa")
                 say("Tela de recompensa reconhecida: ${recompensa.text}. Continuando.")
-                tapW(g, recompensa, bmp)
-                delay(500)
+                tapMenuVerified(bmp, g, recompensa, sourceStillVisible = {
+                    it.find("ACEITAR", yMin = 0.35f) != null || it.find("COLETAR", yMin = 0.35f) != null ||
+                        it.find("RESGATAR", yMin = 0.35f) != null
+                })
             }
             // A captura de vitória pode aparecer antes do botão AVANÇAR. Reconhece o resultado e espera o botão sem continuar o combo.
             s.has("VITORIA", yMax = 0.28f) -> {
@@ -558,7 +611,12 @@ class Brain(
             sobrev != null && s.hasAny("BATALHA", "COLECAO", "LOJA") -> {
                 enter(Sc.HOME)
                 if (stopAfter) { say("Ciclo terminado."); paused = true }
-                else { guardOn(); tapW(g, sobrev, bmp); delay(100) }
+                else {
+                    guardOn()
+                    tapMenuVerified(bmp, g, sobrev, sourceStillVisible = {
+                        it.find("SOBREVIVENTE", yMin = 0.7f) != null && it.hasAny("BATALHA", "COLECAO", "LOJA")
+                    }, destinationVisible = { it.has("CRIE SUA EQUIPE") })
+                }
             }
             !guarded && receber == null && !survivalLobbyCue(s, bmp) && rouletteScreenRecognized(s) -> {
                 spinWheel(bmp, g, RoulettePermit.SCREEN_RECOGNIZED)
@@ -804,20 +862,10 @@ class Brain(
             deadVotes = 0
             enter(Sc.LOBBY_VIVO)
             val label = if (TextVision.norm(lutar.text).contains("REPETIR")) "REPETIR" else "LUTAR"
-            // Repõe o comportamento das versões estáveis: toca no centro da palavra que o OCR realmente leu.
-            // O lobby já foi confirmado por texto/anel, então aqui não usamos a trava genérica de duplo toque.
-            prepareRoulette("botão $label")
-            trying("OCR leu $label; tocando para iniciar a luta $round")
-            lastMenuTapLabel = label
-            lastMenuTapAt = now()
-            val sent = g.tap(lutar.cx * bmp.width, lutar.cy * bmp.height)
-            // Só se o Android rejeitar o gesto tenta o ponto central visual como recuperação.
-            if (!sent) {
-                lastMenuTapAt = 0L
-                trying("Toque OCR rejeitado; tentando centro do botão $label")
-                g.tap(bmp.width * 0.61f, bmp.height * 0.47f)
-            }
-            delay(1000)
+            trying("OCR leu $label; conferindo início da luta $round")
+            tapMenuVerified(bmp, g, lutar, sourceStillVisible = { observed ->
+                survivalLobbyCue(observed, cap.latest() ?: bmp)
+            })
         } else {
             // Sem o botão LUTAR: confirma por 3 pontos antes de concluir "time morto". Cada validador (X do botão, caveira nas cartas)
             // vale 2; os dois juntos fecham na 1ª leitura (4 pontos). Sem nenhum, cada leitura vale 1 (precisa de 3 seguidas).
