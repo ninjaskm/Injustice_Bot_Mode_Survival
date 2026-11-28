@@ -185,7 +185,6 @@ class Brain(
     fun start() {
         paused = false
         idleMark = now(); stuckN = 0
-        powerTimerStarted = false
         // Play sempre recomeça a navegação pelo estado visível da tela, sem reaproveitar uma roleta esperada antiga.
         last = null
         rouletteExpectedUntil = 0L
@@ -194,6 +193,8 @@ class Brain(
         debugCurrentScreen = "Indefinida"
         trying("Procurando Home e Sobrevivente")
         if (job?.isActive != true) {
+            // Só inicia um relógio novo quando cria uma sessão do Brain; retomar após Pausa preserva o timer.
+            powerTimerStarted = false
             fights = 0; unknown = 0; deadVotes = 0; last = null; stopAfter = false
             job = scope.launch { loop() }
         }
