@@ -123,3 +123,16 @@ internal object CombatDecision {
         (event != null && eventAgeMs in 0L..600L && minigame(event, allowGenericBar) != null) ||
             (allowGenericBar && barConfirmed && barAgeMs in 0L..800L)
 }
+
+/** Reconhecimento textual puro da transição do lobby para a roleta; compartilhado com os testes unitários. */
+internal object RouletteDecision {
+    fun isTrigger(label: String): Boolean = label == "LUTAR" || label == "REPETIR"
+
+    fun isRecognized(screen: Screen): Boolean =
+        screen.has("GIRE") || screen.has("SORTEAR") ||
+            screen.has("PARTIDA", yMax = 0.12f) ||
+            (screen.has("RODA", yMax = 0.35f) && screen.hasAny("RECOMPENSAS", "PARTIDA"))
+
+    fun hasPartialCue(screen: Screen): Boolean =
+        screen.hasAny("GIRE", "SORTEAR", "RODA") || screen.has("PARTIDA", yMax = 0.12f)
+}

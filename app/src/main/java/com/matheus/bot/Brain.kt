@@ -66,6 +66,8 @@ class Brain(
     private var arrowDebug = 0
     private var evDebug = 0
     private var lastProbe = 0L
+    /** Releitura OCR completa periódica para recuperar telas/transições que o reconhecimento visual não detectou. */
+    private var lastMandatoryScreenReadAt = 0L
     /** O minigame que acabou de rodar parou porque já apareceu OUTRO: o próximo não deve esperar o bloqueio de 0,8 s. */
     private var chainEv = false
     private var noCombat = 0
@@ -121,7 +123,6 @@ class Brain(
     @Volatile private var debugCurrentScreen = "Aguardando Play"
     @Volatile private var debugAttempt = "Parado"
     private val team1Triggers = setOf("JOGAR", "SOBREVIVENTE")
-    private val rouletteTriggers = setOf("LUTAR", "REPETIR")
     private fun prepareTeam1(trigger: String) {
         team1ExpectedUntil = now() + 60_000L
         team1ProbeUntil = now() + 5000L
@@ -145,13 +146,10 @@ class Brain(
     }
     private fun rouletteExpected(): Boolean = now() < rouletteExpectedUntil
     /** Indícios fortes suficientes para reconhecer a tela da roleta sem depender de uma expectativa anterior. */
-    private fun rouletteScreenRecognized(s: Screen): Boolean =
-        s.has("GIRE") || s.has("SORTEAR") ||
-            (s.has("RODA", yMax = 0.35f) && s.hasAny("RECOMPENSAS", "PARTIDA"))
+    private fun rouletteScreenRecognized(s: Screen): Boolean = RouletteDecision.isRecognized(s)
 
     /** A tela pode cortar o título; estes indícios fracos só valem dentro do fluxo armado por LUTAR/REPETIR. */
-    private fun roulettePartialCue(s: Screen): Boolean =
-        s.hasAny("GIRE", "SORTEAR", "RODA")
+    private fun roulettePartialCue(s: Screen): Boolean = RouletteDecision.hasPartialCue(s)
 
     /** O botão ou o cabeçalho do lobby têm prioridade sobre palavras genéricas como PARTIDA/RECOMPENSAS. */
     private fun survivalLobbyCue(s: Screen): Boolean =
@@ -261,6 +259,16 @@ class Brain(
                     if (!guarded && now() - maxOf(BotAccessibilityService.lastGestureAt, idleMark) > IDLE_LIMIT_MS) {
                         unstick(bmp, g, snap)
                         continue
+                    }
+                    // A cada 5 s, força OCR da tela inteira mesmo durante combate. Isso permite reconhecer PARTIDA!/roleta
+                    // quando a transição visual passa despercebida; probe evita classificar uma tela sem texto como menu.
+                    if (!guarded && now() - lastMandatoryScreenReadAt >= 5000L) {
+                        lastMandatoryScreenReadAt = now()
+                        menuTick(bmp, g, probe = true, forceFullRead = true)
+                        if (last in setOf(Sc.ROLETA, Sc.AVANCAR, Sc.CONTINUAR, Sc.FECHAR, Sc.CONFIRMA,
+                                Sc.LOBBY_MORTO, Sc.LOBBY_VIVO, Sc.HOME, Sc.EQUIPE_VAZIA, Sc.DETALHE, Sc.EQUIPAMENTO)) {
+                            continue
+                        }
                     }
                     val strict = snap.isCombat()
                     val recentMiniCue = CombatDecision.activeMinigameCue(
@@ -395,7 +403,7 @@ class Brain(
             return false
         }
         if (label in team1Triggers) prepareTeam1("botão $label")
-        if (label in rouletteTriggers) prepareRoulette("botão $label")
+        if (RouletteDecision.isTrigger(label)) prepareRoulette("botão $label")
         when (label) {
             "AVANCAR" -> prepareContinue("botão AVANÇAR")
             "CONTINUAR" -> if (!stopAfter) prepareSurvivalLobby("botão CONTINUAR")
@@ -468,11 +476,18 @@ class Brain(
         return visible
     }
 
-    private suspend fun menuTick(bmp: Bitmap, g: BotAccessibilityService, probe: Boolean = false) {
+    private suspend fun menuTick(
+        bmp: Bitmap,
+        g: BotAccessibilityService,
+        probe: Boolean = false,
+        forceFullRead: Boolean = false,
+    ) {
         trying(if (last == null) "Procurando Home e Sobrevivente" else "Lendo menu")
         // Após Sobrevivente, usa OCR de meia tela (onde ficam o título e o botão da equipe). Isso encurta a leitura
         // durante a transição; se não aparecer em 5 s, volta automaticamente ao OCR completo normal.
-        val s = if (now() < team1ExpectedUntil && now() < team1ProbeUntil) {
+        val s = if (forceFullRead) {
+            text.read(bmp)
+        } else if (now() < team1ExpectedUntil && now() < team1ProbeUntil) {
             val quick = text.read(bmp, 0f, 0f, 1f, 0.50f)
             if (quick.has("CRIE SUA EQUIPE")) {
                 createInitialTeam(g)
@@ -1045,7 +1060,9 @@ class Brain(
             if (attempt < 2 && sent && confirmPowerConsumed(slot, lastTapAt, timeoutMs = 120L)) break
             if (attempt < 2) delay(25L)
         }
-        if (gestureSent) miniClassificationUntil = now() + 500L
+        // Após a ultimate, segura o combo por até 300 ms para o vigia ler o texto/forma do minigame;
+        // assim que reconhece, combatTick o executa imediatamente e encerra esta espera.
+        if (gestureSent) miniClassificationUntil = now() + (if (slot == PowerSlot.ULT) 300L else 500L)
         val resetsTimer = slot == PowerSlot.FIRST || slot == PowerSlot.SECOND
         if (gestureSent && resetsTimer && confirmingTimedPowerUse.compareAndSet(false, true)) {
             pendingPowerSlot = slot

@@ -931,7 +931,7 @@ class TeamSwap(
             if (!team1.withIndex().all { inSlot(s, it.value, it.index) }) debug(b, "time1_nao_li_quadrados")
         }
         // O botão fica no meio da tela (y ~0,33); o título "CRIE SUA EQUIPE" está colado no topo e não conta.
-        // O toque usa o centro de "CRIE" e limita x ao lado esquerdo do botão para não abrir CLASSIFICAR POR.
+        // Toque na cruz à esquerda do texto (x ~0,583), como indicado na tela, para acionar o botão sem atingir CLASSIFICAR POR.
         // Se a tela demorar para mudar, continua relendo e tentando até aparecer o lobby.
         var lobbyOk = false
         while (!lobbyOk && !isPaused()) {
@@ -957,14 +957,9 @@ class TeamSwap(
                 delay(500)
                 continue
             }
-            val crie = currentText.words
-                .filter { it.text == "CRIE" && it.cy in 0.2f..0.55f }
-                .minByOrNull { it.cx }
-                ?: first(currentText, "CRIE", false, 0.2f, 0.55f)
-            // Mira o C de CRIE no lado esquerdo do botão. Se o OCR só devolveu a linha toda,
-            // mantém o toque dentro da palavra para não atingir o controle de classificação à direita.
-            val x = (crie?.cx ?: 0.64f).coerceIn(0.61f, 0.67f)
-            val y = crie?.cy ?: 0.335f
+            // O OCR da palavra pode deslocar o toque para cima do texto. A cruz visível fica na parte esquerda do botão.
+            val x = 0.583f
+            val y = 0.335f
             g.tap(current.width * x, current.height * y)
             val r = waitText(4000, rBottom) { it.has("RECEBER", yMin = 0.7f) && it.has("EQUIPE", yMin = 0.7f) }
             if (r != null) { lobbyOk = true; break }

@@ -2,34 +2,35 @@ package com.matheus.bot
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class CombatDecisionTest {
-    private val settings = PowerSettings(usePower1 = true, usePower2 = true, power1AfterSec = 10)
+    private val settings = PowerSettings(usePower1 = true, usePower2 = true, usePower3 = true, power1AfterSec = 10)
 
     @Test fun power2WinsWhileAvailable() {
         val reading = PowerObservation(ready3 = true, ready2 = true, ready1 = true,
             blocked3 = false, blocked2 = false, blocked1 = false)
         assertEquals(listOf(PowerSlot.SECOND, PowerSlot.FIRST),
-            CombatDecision.powerCandidates(reading, settings, now = 20_000, lastPower2At = 0))
+            CombatDecision.powerCandidates(reading, settings, now = 20_000, lastPowerAt = 0))
     }
 
     @Test fun xOnPower2UsesPower1ImmediatelyAndNeverPower3() {
         val reading = PowerObservation(ready3 = true, ready2 = false, ready1 = true,
             blocked3 = false, blocked2 = true, blocked1 = false)
         assertEquals(listOf(PowerSlot.FIRST),
-            CombatDecision.powerCandidates(reading, settings, now = 1_000, lastPower2At = 999))
+            CombatDecision.powerCandidates(reading, settings, now = 1_000, lastPowerAt = 999))
     }
 
     @Test fun power1WaitsForTimerWhenPower2HasNoX() {
         val reading = PowerObservation(ready3 = false, ready2 = false, ready1 = true,
             blocked3 = false, blocked2 = false, blocked1 = false)
-        assertTrue(CombatDecision.powerCandidates(reading, settings, now = 9_999, lastPower2At = 0).isEmpty())
+        assertTrue(CombatDecision.powerCandidates(reading, settings, now = 9_999, lastPowerAt = 0).isEmpty())
         assertEquals(listOf(PowerSlot.FIRST),
-            CombatDecision.powerCandidates(reading, settings, now = 10_001, lastPower2At = 0))
+            CombatDecision.powerCandidates(reading, settings, now = 10_001, lastPowerAt = 0))
     }
 
     @Test fun powerAttemptGuardBlocksRepeatedFalseActivationsAndThenRecovers() {
@@ -49,6 +50,22 @@ class CombatDecisionTest {
         assertEquals(MiniGameKind.TOQUE, classify("TOQUE RAPIDO"))
         assertEquals(null, classify("ENCHER BARRA", allowGenericBar = false))
         assertEquals(MiniGameKind.BARRA, classify("ENCHER BARRA", allowGenericBar = true))
+    }
+
+    @Test fun lutarArmsRouletteRecognition() {
+        assertTrue(RouletteDecision.isTrigger("LUTAR"))
+    }
+
+    @Test fun repetirArmsRouletteRecognition() {
+        assertTrue(RouletteDecision.isTrigger("REPETIR"))
+    }
+
+    @Test fun partidaAtTopRecognizesRoulette() {
+        val screen = Screen(listOf(Word("PARTIDA!", 0.5f, 0.05f, 0.1f, 0.04f)))
+        assertTrue(RouletteDecision.isRecognized(screen))
+        assertTrue(RouletteDecision.hasPartialCue(screen))
+        val unrelatedLowerText = Screen(listOf(Word("PARTIDA!", 0.5f, 0.5f, 0.1f, 0.04f)))
+        assertFalse(RouletteDecision.isRecognized(unrelatedLowerText))
     }
 
     @Test fun recordedFrameCanBeReplayedWithoutActions() {
