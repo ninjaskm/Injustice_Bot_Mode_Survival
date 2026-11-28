@@ -401,19 +401,23 @@ class Brain(
         s.has("SUBSTITUICOES") && (s.has("CLASSIFICAR") || s.has("CONFIRMAR"))
 
     /** Recupera o número da etapa quando o bot começa no meio da Sobrevivência e perdeu o contador da sessão. */
-    private fun syncFightNumber(s: Screen) {
+    private fun syncFightNumber(s: Screen): Int? {
         val top = s.words.filter { it.cy <= 0.16f }.sortedWith(compareBy<Word> { it.cy }.thenBy { it.cx })
-        val title = top.firstOrNull { it.text.contains("SOBREVIVENTE") } ?: return
+        val title = top.firstOrNull { it.text.contains("SOBREVIVENTE") } ?: return null
         val inline = Regex("SOBREVIVENTE\\s+(\\d{1,3})").find(title.text)?.groupValues?.getOrNull(1)?.toIntOrNull()
         val separate = top.asSequence()
-            .filter { it.text.all(Char::isDigit) && it.text.length <= 3 && it.cy in (title.cy - 0.06f)..(title.cy + 0.06f) }
+            .filter {
+                it.text.all(Char::isDigit) && it.text.length <= 3 && it.cy in (title.cy - 0.06f)..(title.cy + 0.06f) &&
+                    it.cx > title.cx
+            }
             .mapNotNull { it.text.toIntOrNull() }
-            .firstOrNull()
-        val visible = inline ?: separate ?: return
-        if (visible > fights) {
+            .firstOrNull { it in 1..999 }
+        val visible = (inline ?: separate)?.takeIf { it in 1..999 } ?: return null
+        if (visible != fights) {
             fights = visible
-            say("Número da luta identificado no título: $fights")
+            say("Referência da luta lida no título: $fights")
         }
+        return visible
     }
 
     private suspend fun menuTick(bmp: Bitmap, g: BotAccessibilityService, probe: Boolean = false) {
@@ -460,7 +464,7 @@ class Brain(
         } else {
             text.read(bmp)
         }
-        syncFightNumber(s)
+        val fightNumber = syncFightNumber(s)
         val avancar = s.find("AVANCAR", yMin = 0.7f)
         val continuar = s.find("CONTINUAR", yMin = 0.75f)
         // Popup "NOVA CARTA" (item ganho na roleta do Coringa etc.): o botão FECHAR fica embaixo do popup.
@@ -537,7 +541,7 @@ class Brain(
                     guardOff()
                 }
             }
-            receber != null && equipe != null -> lobby(bmp, g, lutar, receber)
+            receber != null && equipe != null -> lobby(bmp, g, lutar, receber, fightNumber)
             sobrev != null && s.hasAny("BATALHA", "COLECAO", "LOJA") -> {
                 enter(Sc.HOME)
                 if (stopAfter) { say("Ciclo terminado."); paused = true }
@@ -728,7 +732,13 @@ class Brain(
         return true
     }
 
-    private suspend fun lobby(bmp: Bitmap, g: BotAccessibilityService, lutarTxt: Word?, receber: Word) {
+    private suspend fun lobby(
+        bmp: Bitmap,
+        g: BotAccessibilityService,
+        lutarTxt: Word?,
+        receber: Word,
+        fightNumber: Int?,
+    ) {
         // VALIDADORES DE TIME MORTO (dois, independentes): o X vermelho no botão central e a caveira+X nas 3 cartas.
         // Se o texto do botão não foi lido mas o anel vermelho está lá, o time está vivo: toca no centro do botão (x ~0,61 / y ~0,47).
         // EXCETO se algum validador mostra a morte: aí o anel é do botão de time morto, não de LUTAR.
@@ -739,6 +749,13 @@ class Brain(
         val strongDead = xBtn && xCards
         val lutar: Word? = if (strongDead) null
             else lutarTxt ?: if (!xDead && ringVisible(bmp)) Word("LUTAR", 0.61f, 0.47f, 0.2f, 0.2f) else null
+        // O título do lobby informa qual etapa começa ao tocar LUTAR/REPETIR. Sem um número lido,
+        // não inicia: relê somente a faixa superior e espera outra captura para evitar avançar no escuro.
+        val round = fightNumber ?: text.read(bmp, 0f, 0f, 0.72f, 0.20f).let(::syncFightNumber)
+        if (lutar != null && round == null) {
+            trying("Aguardando ler o número da luta no título antes de iniciar")
+            return
+        }
         // A meta concluída tem prioridade mesmo se o time também morreu: segue pelo botão de receber.
         if (cfg.fightTarget > 0 && fights >= cfg.fightTarget) {
             deadVotes = 0

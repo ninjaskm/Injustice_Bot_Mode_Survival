@@ -21,6 +21,7 @@ Este arquivo registra o estado atual do código e o que ainda precisa de observa
 - **Recuperação de tela:** `Brain` mantém a leitura quando não reconhece uma tela de imediato e tem caminhos de retomada para seleção, resultado, lobby, roleta e detalhe/equipamento.
 - **Cliques de navegação:** evita repetir o mesmo rótulo por 1,2 s enquanto relê a tela. A roleta só recebe o segundo arrasto se continuar visualmente reconhecida depois do primeiro. O watchdog e a tela de recompensa não fazem mais toque no centro sem um botão identificado.
 - **Criação do time:** o toque em “CRIE SUA EQUIPE” usa o centro OCR da palavra “CRIE”, limitado ao lado esquerdo do botão; se a palavra isolada não vier no OCR, usa um ponto de fallback sobre o “C”. Aguarda o lobby como confirmação. Se o popup de ordenação abrir, reconhece suas opções e o fecha com Voltar do Android antes de tentar de novo.
+- **Número da luta:** antes de iniciar LUTAR/REPETIR no lobby, lê o índice junto ao título “LUTA DE SOBREVIVENTE”; sem número confiável, relê o cabeçalho e não inicia a partida.
 - **Replay de quadros:** existem testes unitários e instrumentados. A rotina de replay não envia gestos ao jogo. Os resultados dependem do dataset efetivamente fornecido.
 - **Instalação local:** `bot.ps1 start` compila, instala via ADB e abre o app.
 
@@ -52,6 +53,7 @@ Faça uma execução curta no aparelho usado no dia a dia e observe estes casos:
 5. **Equipamentos:** conferir os dois times, especialmente itens visualmente parecidos; comparar `debug/arte_scores.txt` e capturas `equip_*` com o slot final.
 6. **Criação de equipe:** na tela “CRIE SUA EQUIPE”, verificar que o toque acerta a palavra “CRIE”, chega ao lobby e, se “CLASSIFICAR POR” abrir, o bot fecha o popup e se recupera.
 7. **Retomada:** iniciar em tela de combate, resultado, roleta ou seleção e observar se o bot identifica o estado e segue o fluxo.
+8. **Número da luta:** iniciar no lobby em etapas diferentes e confirmar que o valor lido no título é o usado para atualizar o contador e respeitar a meta configurada.
 
 Não use um resultado de replay de uma única coleção de imagens como prova de acerto em todas as resoluções. A validação final depende do aparelho, idioma, escala de captura e estado real do jogo.
 

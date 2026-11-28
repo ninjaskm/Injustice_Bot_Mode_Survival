@@ -48,6 +48,7 @@ Valores conferidos no código em 28/11/2026:
 | Entrada no minigame de bolinha/barra | Espera a forma aparecer; se não confirmar uma forma, não toca num ponto padrão às cegas. |
 | Seta | O rastreador procura a seta observada e arrasta na direção indicada; sem seta confirmada, não faz arrasto de fallback no centro. |
 | Ping pong | Só toca quando confirma e rastreia o marcador claro; sem marcador, não envia toque. |
+| Iniciar luta | Antes de tocar em LUTAR/REPETIR, lê o número ao lado de “LUTA DE SOBREVIVENTE” no topo; se não conseguir confirmar, espera e relê sem iniciar. |
 
 Os tempos são parâmetros do código, não garantias de desempenho iguais em todos os aparelhos. O combo verifica eventos e poderes entre os arrastos e durante a pausa.
 
