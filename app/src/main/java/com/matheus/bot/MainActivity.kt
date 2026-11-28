@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
         val ePow = num(cfg.powerPct)
         label("Tamanho da captura (% da tela, 30 a 100; vale ao iniciar a captura)")
         val eCap = num(cfg.captureScalePct)
-        label("Personagem pela arte (0 = só texto, 1 = arte ajuda quando o texto falha, 2 = também rejeita versão errada; padrão 2)")
+        label("Reconhecimento por arte (personagens e equipamentos: 0 = só texto, 1 = arte ajuda quando o texto falha, 2 = também rejeita arte incompatível; padrão 2)")
         val eArtMode = num(cfg.artMode)
         label("Arte: aceitar a partir de (%, padrão 60)")
         val eArtAccept = num(cfg.artAccept)

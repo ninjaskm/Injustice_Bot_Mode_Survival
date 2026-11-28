@@ -125,6 +125,7 @@ class TeamSwap(
         val left = text.read(b, 0f, 0.58f, 0.56f, 0.97f)
         Perf.addUs("equipment_ocr_left", (System.nanoTime() - startedAt) / 1000)
         if (pending.any { findGearName(left, it, yMin = equipLayout.stripMinY) != null }) return left
+        if (pending.any { findGearCard(b, left, it, equipLayout.stripMinY, phase = 0) != null }) return left
         startedAt = System.nanoTime()
         val right = text.read(b, 0.44f, 0.58f, 1f, 0.97f)
         Perf.addUs("equipment_ocr_right", (System.nanoTime() - startedAt) / 1000)
@@ -279,6 +280,33 @@ class TeamSwap(
             if (keySeen && contextSeen && !anotherGearSeen && !forbiddenSeen) return anchor
         }
         return null
+    }
+
+    /** Procura o equipamento pelo nome e pela imagem da carta, como findCard faz para os personagens. */
+    private fun findGearCard(b: Bitmap, s: Screen, t: Target, yMin: Float, phase: Int): Word? {
+        val textHit = findGearName(s, t, yMin)
+        val artKey = t.artKey ?: t.key
+        if (cfg.artMode <= 0 || !EquipmentArt.has(artKey)) return textHit
+
+        if (textHit != null) {
+            val score = EquipmentArt.scoreNearList(b, artKey, textHit.cx) ?: return textHit
+            if (cfg.artMode >= 2 && phase < 2 && score < cfg.artVeto / 100f) return null
+            return textHit
+        }
+
+        val hit = EquipmentArt.bestInList(b, artKey) ?: return null
+        if (hit.score < cfg.artAccept / 100f || !EquipmentArt.isDistinctInList(b, artKey, hit.cx)) return null
+        if (hasOtherGearNameNear(s, t, hit.cx, yMin)) return null
+        return Word(t.key, hit.cx, listNameY, 0.10f, 0.03f)
+    }
+
+    /** Evita aceitar pela arte uma carta vizinha cujo nome identifica outro equipamento conhecido. */
+    private fun hasOtherGearNameNear(s: Screen, t: Target, cx: Float, yMin: Float): Boolean {
+        val otherKeys = allKnownGearKeys.filter { it != t.key }
+        return s.words.any { word ->
+            word.cy in yMin..0.92f && abs(word.cx - cx) < 0.065f &&
+                otherKeys.any { key -> word.text.contains(key) }
+        }
     }
 
     /** Distância de edição limitada a 1: cobre uma troca, inclusão ou omissão isolada do OCR. */
@@ -595,7 +623,7 @@ class TeamSwap(
             val found = HashMap<Int, Word>()
             for (k in list.indices) {
                 if (done[k]) continue
-                val fw = if (lay.staysInList) findGearName(s, list[k], yMin = lay.stripMinY)
+                val fw = if (lay.staysInList) findGearCard(b, s, list[k], yMin = lay.stripMinY, phase = phase)
                 else findCard(b, s, list[k], lay.stripMinY, relaxed, phase)
                 if (fw != null) found[k] = fw
             }
@@ -612,11 +640,11 @@ class TeamSwap(
                     val latest = cap.latest()
                     if (latest == null) continue
                     var freshList = readGearListBoosted(latest, listOf(t))
-                    var freshWord = findGearName(freshList, t, lay.stripMinY)
+                    var freshWord = findGearCard(latest, freshList, t, lay.stripMinY, phase)
                     if (freshWord == null) {
                         val fullStrip = text.read(latest, 0f, lay.stripMinY, 1f, 0.97f)
                         freshList = Screen(freshList.words + fullStrip.words)
-                        freshWord = findGearName(freshList, t, lay.stripMinY)
+                        freshWord = findGearCard(latest, freshList, t, lay.stripMinY, phase)
                     }
                     if (freshWord == null) {
                         say("Confirmando ${t.label} na lista; não achei no quadro novo, vou reler antes de arrastar.")
