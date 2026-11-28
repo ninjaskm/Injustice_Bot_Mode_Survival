@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity() {
         val eP1 = num(cfg.power1AfterSec)
         label("Arrastos por rodada (padrão 6; executados em grupos de 3)")
         val eSwipes = num(cfg.comboSwipes)
-        label("Ritmo do combo: 3 arrastos, cerca de 250 ms entre inícios; pausa monitorada de 500 ms")
+        label("Ritmo do combo: 3 arrastos, cerca de 250 ms entre inícios; pausa monitorada de 1000 ms")
         label("Brilho da ult (%, padrão 55)")
         val ePow = num(cfg.powerPct)
         label("Tamanho da captura (% da tela, 30 a 100; vale ao iniciar a captura)")

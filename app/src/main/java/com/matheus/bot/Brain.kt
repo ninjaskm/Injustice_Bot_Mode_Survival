@@ -947,9 +947,9 @@ class Brain(
             if (comboInterrupt(g, w, h, th)) return
 
             if (inCycle == 3 || done == total) {
-                // Pausa de 500 ms com checagem contínua: poder carregado ou minigame interrompe imediatamente.
+                // Pausa de 1000 ms com checagem contínua: poder carregado ou minigame interrompe imediatamente.
                 inCycle = 0
-                if (waitComboPeriod(500L, g, w, h, th)) return
+                if (waitComboPeriod(1000L, g, w, h, th)) return
             } else {
                 // Mantém cerca de 250 ms entre o início de cada arrasto do trio.
                 val until = strokeStartedAt + 250L
