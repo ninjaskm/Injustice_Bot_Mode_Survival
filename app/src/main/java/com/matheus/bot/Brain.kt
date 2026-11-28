@@ -403,12 +403,13 @@ class Brain(
     /** Recupera o número da etapa quando o bot começa no meio da Sobrevivência e perdeu o contador da sessão. */
     private fun syncFightNumber(s: Screen): Int? {
         val top = s.words.filter { it.cy <= 0.16f }.sortedWith(compareBy<Word> { it.cy }.thenBy { it.cx })
-        val title = top.firstOrNull { it.text.contains("SOBREVIVENTE") } ?: return null
-        val inline = Regex("SOBREVIVENTE\\s+(\\d{1,3})").find(title.text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val title = top.filter { it.text.contains("SOBREVIVENTE") }.maxByOrNull { it.text.length } ?: return null
+        val inline = Regex("SOBREVIVENTE\\D{0,8}(\\d{1,3})").find(title.text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val titleRight = title.cx + title.w / 2f
         val separate = top.asSequence()
             .filter {
                 it.text.all(Char::isDigit) && it.text.length <= 3 && it.cy in (title.cy - 0.06f)..(title.cy + 0.06f) &&
-                    it.cx > title.cx
+                    it.cx >= titleRight - 0.015f && it.cx <= titleRight + 0.12f
             }
             .mapNotNull { it.text.toIntOrNull() }
             .firstOrNull { it in 1..999 }
@@ -751,9 +752,23 @@ class Brain(
             else lutarTxt ?: if (!xDead && ringVisible(bmp)) Word("LUTAR", 0.61f, 0.47f, 0.2f, 0.2f) else null
         // O título do lobby informa qual etapa começa ao tocar LUTAR/REPETIR. Sem um número lido,
         // não inicia: relê somente a faixa superior e espera outra captura para evitar avançar no escuro.
-        val round = fightNumber ?: text.read(bmp, 0f, 0f, 0.72f, 0.20f).let(::syncFightNumber)
+        var round = fightNumber
         if (lutar != null && round == null) {
-            trying("Aguardando ler o número da luta no título antes de iniciar")
+            // O painel flutuante pode cobrir o título no canto superior esquerdo. Esconde-o por um instante,
+            // captura um quadro limpo e lê o título em resolução nativa antes de decidir se pode iniciar.
+            showUi(false)
+            try {
+                delay(180)
+                val cleanFrame = cap.latest() ?: bmp
+                val header = text.read(cleanFrame, 0f, 0f, 0.85f, 0.16f, maxWidth = 2048)
+                round = syncFightNumber(header)
+            } finally {
+                showUi(true)
+            }
+        }
+        if (lutar != null && round == null) {
+            trying("Ainda não li o número no topo; vou tentar de novo antes de iniciar")
+            delay(180)
             return
         }
         // A meta concluída tem prioridade mesmo se o time também morreu: segue pelo botão de receber.

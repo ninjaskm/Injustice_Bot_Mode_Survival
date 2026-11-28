@@ -66,10 +66,10 @@ A busca tenta reconhecer primeiro a imagem do equipamento e usa OCR/texto como c
 
 Os alvos são fixos em `TeamCatalog.kt`:
 
-- **Time 1:** Flash Reverso, Apocalipse (Contenção), Nevasca.
-- **Time 2:** Batman (Ninja), Cavaleiro Arkham, Caçador de Marte (Noite Mais Densa, nível 50).
+- **Time 1:** Apocalipse (Contenção), Flash Reverso, Nevasca.
+- **Time 2:** Caçador de Marte (Noite Mais Densa, nível 50), Cavaleiro Arkham, Batman (Ninja).
 
-Os conjuntos de equipamentos por personagem também estão nesse arquivo. Para trocar os personagens-alvo ou a ordem, edite `targets`/`team1`; para trocar equipamentos, edite `equip1`/`equip2`. Fotos de referência só são necessárias para desambiguar arte difícil; mantenha-as nos diretórios de assets correspondentes e atualize os índices do catálogo.
+Os equipamentos dos times também estão nesse arquivo. O Batman agora usa Placa Peitoral Divina do Quarto Mundo, Maça Divina do Quarto Mundo e Armadura Peitoral LexCorp V2 (substituiu as Facas de Adepto). Para trocar os personagens-alvo ou a ordem, edite `targets`/`team1`; mantenha as linhas correspondentes de `equip1`/`equip2` na mesma ordem. Fotos de referência só são necessárias para desambiguar arte difícil; mantenha-as nos diretórios de assets correspondentes e atualize os índices do catálogo.
 
 ## 5. Diagnóstico e validação
 

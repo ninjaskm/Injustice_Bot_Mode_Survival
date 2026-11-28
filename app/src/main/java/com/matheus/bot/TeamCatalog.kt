@@ -29,17 +29,19 @@ internal class Layout(
 
 /** Dados fixos do projeto separados dos algoritmos OCR, busca e gesto de [TeamSwap]. */
 internal object TeamCatalog {
+    // Ordem do time 2: Caçador de Marte, Cavaleiro Arkham, Batman Ninja.
     // Batman é exato para não casar "Batman Ninja" usado como subtítulo em outra carta.
     // O Caçador usa "DE MARTE" para não casar com o Lobo e exige a versão nível 50.
     val targets = listOf(
-        Target("Batman (Ninja)", "BATMAN", true, sub = "NINJA", notSub = "FOICE|MART", minLevel = 50, strict = true),
-        Target("Cavaleiro Arkham", "CAVALEIRO", false, minLevel = 50),
         Target("Caçador de Marte", "DE MARTE", false, sub = "NOITE|DENSA", minLevel = 50, strict = true),
+        Target("Cavaleiro Arkham", "CAVALEIRO", false, minLevel = 50),
+        Target("Batman (Ninja)", "BATMAN", true, sub = "NINJA", notSub = "FOICE|MART", minLevel = 50, strict = true),
     )
 
+    // Ordem do time 1: Apocalipse primeiro, Flash Reverso segundo, Nevasca terceiro.
     val team1 = listOf(
-        Target("Flash Reverso", "REVERSO", false, minLevel = 30),
         Target("Apocalipse (Contenção)", "APOCALIPSE", false, sub = "CONTEN", minLevel = 40),
+        Target("Flash Reverso", "REVERSO", false, minLevel = 30),
         Target("Nevasca", "NEVASCA", false, notSub = "REGIME", minLevel = 40),
     )
 
@@ -72,19 +74,20 @@ internal object TeamCatalog {
     )
 
     val equip2 = listOf(
-        listOf(gear("Placa Peitoral Divina do Quarto Mundo", "PLACA"), gear("Maça Divina do Quarto Mundo", "MACA"),
-            gear("Facas de Adepto da Liga dos Assassinos", "FACAS", notSub = "LAMINA")),
-        listOf(gear("Rifle Personalizado", "PERSONALIZADO", artKey = "RIFLE"), gear("Kama do Reino Inferior", "KAMA"),
-            gear("Estrela da Manhã de Metal Enésimo", "MANHA")),
         listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
             gear("Traje do Caçador de Marte", "CACADOR")),
+        listOf(gear("Rifle Personalizado", "PERSONALIZADO", artKey = "RIFLE"), gear("Kama do Reino Inferior", "KAMA"),
+            gear("Estrela da Manhã de Metal Enésimo", "MANHA")),
+        listOf(gear("Placa Peitoral Divina do Quarto Mundo", "PLACA"), gear("Maça Divina do Quarto Mundo", "MACA"),
+            gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1")),
     )
 
+    // Os índices acompanham a ordem de team1.
     val equip1 = listOf(
-        listOf(gear("Rifle Personalizado", "PERSONALIZADO", artKey = "RIFLE"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
-            gear("Traje de Hipervelocidade Revestido", "REVESTIDO")),
         listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Estrela da Manhã de Metal Enésimo", "MANHA"),
             gear("Kama do Reino Inferior", "KAMA")),
+        listOf(gear("Rifle Personalizado", "PERSONALIZADO", artKey = "RIFLE"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
+            gear("Traje de Hipervelocidade Revestido", "REVESTIDO")),
         listOf(gear("Placa Peitoral Divina do Quarto Mundo", "PLACA"), gear("Maça Divina do Quarto Mundo", "MACA"),
             gear("Capacete Divino do Quarto Mundo", "DIVINO")),
     )
