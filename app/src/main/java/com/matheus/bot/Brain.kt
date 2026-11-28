@@ -803,9 +803,22 @@ class Brain(
         if (lutar != null) {
             deadVotes = 0
             enter(Sc.LOBBY_VIVO)
-            trying("Equipe viva: iniciando próxima luta")
-            tapW(g, lutar, bmp)
-            delay(900)
+            val label = if (TextVision.norm(lutar.text).contains("REPETIR")) "REPETIR" else "LUTAR"
+            val sinceLastTap = now() - lastMenuTapAt
+            if (lastMenuTapLabel == label && sinceLastTap in 0L..1000L) {
+                trying("Aguardando o jogo abrir a luta")
+                delay(180)
+                return
+            }
+            // No lobby confirmado, toque no centro calibrado do botão circular. O centro é mais estável que
+            // as caixas OCR (que variam entre LUTAR e REPETIR) e cada nova leitura tenta de novo se não sair.
+            prepareRoulette("botão $label")
+            trying("Tocando no centro de $label para iniciar a luta $round")
+            say("Iniciando luta $round")
+            lastMenuTapLabel = label
+            lastMenuTapAt = now()
+            if (!g.tap(bmp.width * 0.61f, bmp.height * 0.47f)) lastMenuTapAt = 0L
+            delay(1000)
         } else {
             // Sem o botão LUTAR: confirma por 3 pontos antes de concluir "time morto". Cada validador (X do botão, caveira nas cartas)
             // vale 2; os dois juntos fecham na 1ª leitura (4 pontos). Sem nenhum, cada leitura vale 1 (precisa de 3 seguidas).
