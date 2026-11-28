@@ -931,14 +931,23 @@ class TeamSwap(
             if (!team1.withIndex().all { inSlot(s, it.value, it.index) }) debug(b, "time1_nao_li_quadrados")
         }
         // O botão fica no meio da tela (y ~0,33); o título "CRIE SUA EQUIPE" está colado no topo e não conta.
-        // Toca bem em cima da palavra "CRIE" (lado esquerdo do botão, x ~0,65 / y ~0,335 no seu print). O x é fixo
-        // porque o leitor de texto pode devolver a linha inteira e o centro dela cairia mais para a direita.
+        // O toque usa o centro de "CRIE" e limita x ao lado esquerdo do botão para não abrir CLASSIFICAR POR.
         // Se a tela demorar para mudar, continua relendo e tentando até aparecer o lobby.
         var lobbyOk = false
         while (!lobbyOk && !isPaused()) {
             val current = cap.latest()
             if (current == null) { delay(200); continue }
             val currentText = text.read(current)
+            // O toque errado pode abrir o menu CLASSIFICAR POR. Reconheça as opções do popup e feche-o
+            // com Voltar do Android, sem tentar tocar em outro lugar aleatório da lista de personagens.
+            val sortOptions = listOf("NOME", "NIVEL", "PROMOCAO", "OURO PRIMEIRO", "PRATA PRIMEIRO", "BRONZE PRIMEIRO", "DANO", "SAUDE")
+                .count { currentText.has(it) }
+            if (sortOptions >= 3 && currentText.has("CRIE SUA EQUIPE")) {
+                say("Fechando a ordenação para tocar em CRIE SUA EQUIPE")
+                g.pressBack()
+                delay(250)
+                continue
+            }
             if (currentText.has("RECEBER", yMin = 0.7f) && currentText.has("EQUIPE", yMin = 0.7f)) {
                 lobbyOk = true
                 break
@@ -948,8 +957,15 @@ class TeamSwap(
                 delay(500)
                 continue
             }
-            val y = first(currentText, "CRIE", false, 0.2f, 0.55f)?.cy ?: 0.335f
-            g.tap(current.width * 0.65f, current.height * y)
+            val crie = currentText.words
+                .filter { it.text == "CRIE" && it.cy in 0.2f..0.55f }
+                .minByOrNull { it.cx }
+                ?: first(currentText, "CRIE", false, 0.2f, 0.55f)
+            // Mira o C de CRIE no lado esquerdo do botão. Se o OCR só devolveu a linha toda,
+            // mantém o toque dentro da palavra para não atingir o controle de classificação à direita.
+            val x = (crie?.cx ?: 0.64f).coerceIn(0.61f, 0.67f)
+            val y = crie?.cy ?: 0.335f
+            g.tap(current.width * x, current.height * y)
             val r = waitText(4000, rBottom) { it.has("RECEBER", yMin = 0.7f) && it.has("EQUIPE", yMin = 0.7f) }
             if (r != null) { lobbyOk = true; break }
         }

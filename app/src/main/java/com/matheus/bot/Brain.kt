@@ -52,7 +52,9 @@ class Brain(
     private var deadVotes = 0
     @Volatile private var last: Sc? = null
     private var stopAfter = false
-    private var lastCenterTap = 0L
+    /** Evita reenviar o mesmo botão antes de reler a tela após o gesto. */
+    private var lastMenuTapLabel = ""
+    private var lastMenuTapAt = 0L
     private val powerPolicy = PowerPolicy(cfg)
     /** Só uma confirmação pendente por vez; o reconhecimento do consumo roda junto com o vigia. */
     private val confirmingTimedPowerUse = AtomicBoolean(false)
@@ -105,7 +107,7 @@ class Brain(
     /** Pequena janela pós-poder na qual não inicia combo até classificar o evento ou confirmar que não há um. */
     @Volatile private var miniClassificationUntil = 0L
     private fun markPower() {
-        evWindowUntil = now() + 5000
+        evWindowUntil = now() + 2000
         android.util.Log.d("Brain", "Pré-início minigames: ultimate")
     }
     /** A partida pode abrir uma roleta depois do combate; a expectativa só acelera a leitura, nunca autoriza o arrasto. */
@@ -311,9 +313,8 @@ class Brain(
 
     /**
      * Chamado quando ficou [IDLE_LIMIT_MS] sem gesto. Esquece o estado (tela anterior, votos, bloqueios) e decide de novo pela tela
-     * atual: combate ou menu completo. Se mesmo assim não agiu, escala: (1) botão genérico de seguir (CONTINUAR, AVANÇAR, FECHAR,
-     * ACEITAR, COLETAR, RESGATAR) em qualquer ponto da metade de baixo; (2) toque no centro da tela, no máximo 5 vezes seguidas.
-     * Não toca em RECEBER (no lobby seria PARAR E RECEBER e encerraria o ciclo) nem em LUTAR (respeita a meta de lutas).
+     * atual: combate ou menu completo. Se mesmo assim não agiu, tenta apenas botões de seguir reconhecidos por OCR na metade de baixo.
+     * Sem um alvo textual ou visual confirmado, não envia toque de recuperação.
      */
     private suspend fun unstick(bmp: Bitmap, g: BotAccessibilityService, snap: Snap) {
         idleMark = now()
@@ -330,7 +331,8 @@ class Brain(
         val btn = listOf("CONTINUAR", "AVANCAR", "FECHAR", "ACEITAR", "COLETAR", "RESGATAR")
             .firstNotNullOfOrNull { s.find(it, yMin = 0.4f) }
         if (btn != null) { say("Parado: tocando em ${btn.text}"); tapW(g, btn, bmp); delay(800); return }
-        if (stuckN in 2..6) { say("Parado: toque no centro da tela"); tapPoint(g, bmp, 0.5f, 0.5f); delay(800) }
+        // Sem um alvo reconhecido, não toca no centro: continua relendo até encontrar um controle seguro.
+        if (stuckN in 2..6) say("Ainda não achei um botão seguro; vou reler a tela sem tocar no centro.")
     }
 
     private fun enter(sc: Sc) {
@@ -377,6 +379,11 @@ class Brain(
 
     private suspend fun tapW(g: BotAccessibilityService, w: Word, bmp: Bitmap) {
         val label = TextVision.norm(w.text).split(' ').firstOrNull().orEmpty()
+        val sinceLastTap = now() - lastMenuTapAt
+        if (label == lastMenuTapLabel && sinceLastTap in 0L..1200L) {
+            trying("Aguardando a tela responder ao toque em $label")
+            return
+        }
         if (label in team1Triggers) prepareTeam1("botão $label")
         if (label in rouletteTriggers) prepareRoulette("botão $label")
         when (label) {
@@ -384,9 +391,10 @@ class Brain(
             "CONTINUAR" -> if (!stopAfter) prepareSurvivalLobby("botão CONTINUAR")
         }
         trying("Tocando $label")
-        g.tap(w.cx * bmp.width, w.cy * bmp.height)
+        lastMenuTapLabel = label
+        lastMenuTapAt = now()
+        if (!g.tap(w.cx * bmp.width, w.cy * bmp.height)) lastMenuTapAt = 0L
     }
-    private suspend fun tapPoint(g: BotAccessibilityService, bmp: Bitmap, fx: Float, fy: Float) = g.tap(fx * bmp.width, fy * bmp.height)
 
     // ---------------- Menus (leitura de texto) ----------------
     private fun replacementScreen(s: Screen): Boolean =
@@ -609,13 +617,18 @@ class Brain(
         trying("Girando a roleta")
         if (spinDebug < 5) { saveDebug(bmp, "roleta_disparou"); spinDebug++ }   // para conferir se a roleta disparou numa tela que não era a dela
         val first = spinSwipe(bmp, g)
-        // Segurança: 2º giro logo depois (o 1º pode não pegar). Se o combate já apareceu, não gira de novo.
+        // Confirma o estado depois do primeiro gesto; só tenta de novo se a roleta ainda estiver visível.
         delay(700)
-        val inCombat = cap.latest()?.let { b ->
+        val afterFirst = cap.latest()
+        val inCombat = afterFirst?.let { b ->
             val sn = Heur.snap(b)
             try { sn.isCombat() } finally { sn.release() }
         } ?: false
-        val second = if (inCombat) false else spinSwipe(bmp, g)
+        val stillWheel = afterFirst?.let { b ->
+            val freshText = text.read(b)
+            rouletteScreenRecognized(freshText) || roulettePartialCue(freshText) || rouletteVisualCue(b)
+        } ?: false
+        val second = if (inCombat || !stillWheel) false else spinSwipe(afterFirst!!, g)
         val ok = first || second
         // Espera o giro acabar, mas sai assim que o combate aparecer (antes esperava 4,5 s fixos).
         val limit = now() + if (ok) 4500 else 1200
@@ -789,15 +802,12 @@ class Brain(
         }
     }
 
-    /** Última Risada: aceita o prêmio se achar o botão, senão dá 1 toque no centro de tempos em tempos. */
+    /** Última Risada: só aceita/recolhe quando o OCR localiza um botão de ação. */
     private suspend fun coringa(bmp: Bitmap, g: BotAccessibilityService, s: Screen) {
         val ok = listOf("ACEITAR", "COLETAR", "RESGATAR", "CONTINUAR", "RECEBER")
             .firstNotNullOfOrNull { s.find(it, yMin = 0.4f) }
         if (ok != null) { tapW(g, ok, bmp); delay(1000); return }
-        if (now() - lastCenterTap > 3000) {
-            g.tap(bmp.width * 0.5f, bmp.height * 0.5f)
-            lastCenterTap = now()
-        }
+        trying("Recompensa não reconhecida; aguardando localizar um botão")
     }
 
     // ---------------- Combate ----------------
@@ -1150,8 +1160,27 @@ class Brain(
     private fun watchBar(b: Bitmap) {
         if (!(cfg.barGame && now() >= evBlockUntil && now() < evWindowUntil && now() - lastShape > 50)) return
         lastShape = now()
+        // Texto explícito de seta/arremesso tem prioridade: a seta azul pode conter um círculo e uma haste
+        // que imitam a forma da barra. Limpa qualquer candidato anterior para ele não interromper o combo depois.
+        val event = evScreen
+        if (event != null && now() - evAt in 0L..1000L &&
+            (event.has("PASSE") || event.has("DEDO") || event.has("ARREMESS"))
+        ) {
+            barSeen = null
+            barConfirmed = null
+            return
+        }
         val s = Heur.snap(b)
         val bp = try { s.barCircle() } finally { s.release() }
+        // Sem texto legível, confira a seta azul diretamente antes de classificar a forma como barra.
+        // A barra de encher é clara; uma seta azul confirmada no mesmo quadro invalida esse candidato.
+        val arrow = if (bp != null) Heur.arrowFast(b) else null
+        if (arrow != null) {
+            barSeen = null
+            barConfirmed = null
+            if (barDebug < 3) { saveDebug(b, "barra_ignorada_seta"); barDebug++ }
+            return
+        }
         val prev = barSeen
         if (bp == null) {
             barSeen = null
