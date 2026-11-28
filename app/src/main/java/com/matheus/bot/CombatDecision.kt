@@ -9,6 +9,18 @@ internal data class PowerObservation(
     val blocked2: Boolean,
     val blocked1: Boolean,
 ) {
+    fun isReady(slot: PowerSlot): Boolean = when (slot) {
+        PowerSlot.ULT -> ready3
+        PowerSlot.SECOND -> ready2
+        PowerSlot.FIRST -> ready1
+    }
+
+    fun isBlocked(slot: PowerSlot): Boolean = when (slot) {
+        PowerSlot.ULT -> blocked3
+        PowerSlot.SECOND -> blocked2
+        PowerSlot.FIRST -> blocked1
+    }
+
     fun toHeuristicArray() = booleanArrayOf(ready3, ready2, ready1, blocked3, blocked2, blocked1)
 
     companion object {

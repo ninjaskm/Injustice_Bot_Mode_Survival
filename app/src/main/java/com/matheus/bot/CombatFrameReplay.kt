@@ -6,6 +6,7 @@ import java.io.File
 internal data class RecordedCombatFrame(
     val file: File,
     val capturedAt: Long,
+    val timerNow: Long,
     val screen: String,
     val runningMini: String,
     val eventText: String,
@@ -49,6 +50,8 @@ internal object CombatFrameReplay {
         RecordedCombatFrame(
             file = file,
             capturedAt = time,
+            // Capturas antigas usavam timestamp de parede para ambos os campos.
+            timerNow = integerField("timer_elapsed_ms").find(json)?.groupValues?.get(1)?.toLongOrNull() ?: time,
             screen = stringField(json, "estado").orEmpty(),
             runningMini = stringField(json, "mini").orEmpty(),
             eventText = stringField(json, "evento").orEmpty(),
@@ -67,7 +70,7 @@ internal object CombatFrameReplay {
     fun decide(
         frame: RecordedCombatFrame,
         settings: PowerSettings = frame.powerSettings,
-        now: Long = frame.capturedAt,
+        now: Long = frame.timerNow,
         lastPower2At: Long = frame.lastPower2At,
         allowGenericBar: Boolean = frame.allowGenericBar,
     ): CombatReplayDecision = CombatReplayDecision(

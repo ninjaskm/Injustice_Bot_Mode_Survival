@@ -3,6 +3,7 @@ package com.matheus.bot
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PointF
+import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,6 +15,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.ceil
 import kotlin.random.Random
 
@@ -53,8 +55,9 @@ class Brain(
     private var stopAfter = false
     private var lastCenterTap = 0L
     private val powerPolicy = PowerPolicy(cfg)
-    /** Evita reiniciar o relógio se o reconhecimento oscilar COMBATE -> DESCONHECIDA -> COMBATE. */
-    private var powerTimerStarted = false
+    /** Só uma confirmação pendente por vez; o reconhecimento do consumo roda junto com o vigia. */
+    private val confirmingPower2Use = AtomicBoolean(false)
+    private val pendingPower2TapAt = AtomicLong(0L)
     private var lastInfo = 0L
     @Volatile private var lastEvCheck = 0L
     private var tossDebug = 0
@@ -193,8 +196,7 @@ class Brain(
         debugCurrentScreen = "Indefinida"
         trying("Procurando Home e Sobrevivente")
         if (job?.isActive != true) {
-            // Só inicia um relógio novo quando cria uma sessão do Brain; retomar após Pausa preserva o timer.
-            powerTimerStarted = false
+            // O timer tem uma base inicial única; retomar ou trocar de tela não o zera.
             fights = 0; unknown = 0; deadVotes = 0; last = null; stopAfter = false
             job = scope.launch { loop() }
         }
@@ -206,6 +208,8 @@ class Brain(
     fun stop() { job?.cancel(); watcherJob?.cancel(); Session.flush(debugDir, force = true) }
 
     private fun now() = System.currentTimeMillis()
+    /** Relógio monotônico: ajustes do relógio do aparelho não alteram o tempo desde a última ult. */
+    private fun powerTimerNow() = SystemClock.elapsedRealtime()
 
     private suspend fun loop() {
         while (currentCoroutineContext().isActive) {
@@ -321,17 +325,8 @@ class Brain(
         if (sc == last) return
         if (last == Sc.COMBATE && combatStart > 0) { Session.add("combate_ms", now() - combatStart); combatStart = 0L }
         if (sc == Sc.AVANCAR) { fights++; Session.inc("lutas") }
-        // O temporizador do poder 1 é por luta: não deixa o tempo gasto em resultado/recompensa
-        // acumular e disparar o poder 1 no começo da luta seguinte. DESCONHECIDA fica de fora
-        // para tolerar oscilações curtas do reconhecimento durante o combate.
-        if (sc == Sc.AVANCAR || sc == Sc.CONTINUAR || sc == Sc.FECHAR || sc == Sc.CONFIRMA || sc == Sc.LOBBY_MORTO) {
-            powerTimerStarted = false
-        }
         if (sc == Sc.COMBATE) {
-            if (!powerTimerStarted) {
-                powerPolicy.resetTimer(now())
-                powerTimerStarted = true
-            }
+            powerPolicy.initializeTimer(powerTimerNow())
             combatStart = now()
         }
         if (sc == Sc.ROLETA) rouletteExpectedUntil = 0L
@@ -742,6 +737,7 @@ class Brain(
     private suspend fun combatTick(bmp: Bitmap, snap: Snap, g: BotAccessibilityService) {
         if (paused) return
         enter(Sc.COMBATE)
+        powerPolicy.resetTimerIfOverdue(powerTimerNow())
         val w = bmp.width
         val h = bmp.height
 
@@ -753,6 +749,7 @@ class Brain(
             evScreen = null
             val kind = miniOf(ev)
             if (kind != null) {
+                confirmPower2Use(pendingPower2TapAt.get())
                 miniNow = kind.name
                 trying("Executando minigame ${kind.name.lowercase()}")
                 watcherHold = true
@@ -793,6 +790,7 @@ class Brain(
         // A deteccao da forma agora roda no vigia (watchBar), em paralelo; aqui so se consome a barra ja confirmada.
         val bc = barConfirmed
         if (bc != null && cfg.barGame && now() - barConfirmedAt < 800 && now() >= evBlockUntil) {
+            confirmPower2Use(pendingPower2TapAt.get())
             barConfirmed = null
             if (barDebug < 3) { saveDebug(bmp, "barra_ok"); barDebug++ }
             say("Minigame: barra")
@@ -807,7 +805,7 @@ class Brain(
         val p3 = snap.slotPink(3); val p2 = snap.slotPink(2); val p1 = snap.slotPink(1)
         val pinkTh = 0.04
         if (now() - lastInfo > 1000) {
-            say("Combate | lutas: $fights | especial há ${(now() - powerPolicy.lastPower2At) / 1000}s")
+            say("Combate | lutas: $fights | especial há ${(powerTimerNow() - powerPolicy.lastPower2At).coerceAtLeast(0L) / 1000}s")
             lastInfo = now()
         }
         val x3 = snap.slotBlocked(3); val x2 = snap.slotBlocked(2); val x1 = snap.slotBlocked(1)   // X vermelho = poder indisponível
@@ -822,7 +820,7 @@ class Brain(
 
     private suspend fun useReadyPower(reading: PowerObservation, g: BotAccessibilityService, w: Int, h: Int): Boolean {
         if (paused) return false
-        val slot = powerPolicy.select(reading, now()) ?: return false
+        val slot = powerPolicy.select(reading, powerTimerNow()) ?: return false
         perceived = null
         markPower()
         trying("Usando ultimate; aguardando minigame")
@@ -832,12 +830,57 @@ class Brain(
         evAt = 0L
         lastEvCheck = 0L
         val gestureSent = g.tap(w * slot.xFraction, h * 0.905f)
+        val tapFinishedAt = now()
         evAfter = now()
         evScreen = null
         evAt = 0L
         lastEvCheck = 0L
-        if (gestureSent) powerPolicy.recordAction(slot, now())
+        if (gestureSent && slot == PowerSlot.SECOND && confirmingPower2Use.compareAndSet(false, true)) {
+            pendingPower2TapAt.set(tapFinishedAt)
+            scope.launch {
+                try {
+                    if (confirmPowerConsumed(slot, tapFinishedAt)) {
+                        confirmPower2Use(tapFinishedAt)
+                    }
+                } finally {
+                    pendingPower2TapAt.compareAndSet(tapFinishedAt, 0L)
+                    confirmingPower2Use.set(false)
+                }
+            }
+        }
         return true
+    }
+
+    /** Confirma que o jogo consumiu o poder 2, em vez de zerar o timer só porque o toque foi despachado pelo Android. */
+    private suspend fun confirmPowerConsumed(slot: PowerSlot, afterMs: Long): Boolean {
+        val deadline = now() + 700L
+        var lastFrameAt = 0L
+        var spentFrames = 0
+        while (!paused && now() < deadline) {
+            val frame = perceived
+            if (frame != null && frame.ts > afterMs && frame.ts > lastFrameAt) {
+                lastFrameAt = frame.ts
+                if (!frame.power.isReady(slot) || frame.power.isBlocked(slot)) {
+                    spentFrames++
+                    if (spentFrames >= 2) return true
+                } else {
+                    spentFrames = 0
+                }
+            }
+            // Um minigame reconhecido após o toque também confirma que o especial foi aceito pelo jogo.
+            val event = evScreen
+            if (event != null && evAt > afterMs && now() - evAt < 600L && miniOf(event) != null) return true
+            if (barConfirmed != null && barConfirmedAt > afterMs) return true
+            delay(20L)
+        }
+        return false
+    }
+
+    /** Consome a confirmação uma única vez, inclusive se o loop de combate limpar o evento antes do vigia. */
+    private fun confirmPower2Use(tapAt: Long) {
+        if (tapAt > 0L && pendingPower2TapAt.compareAndSet(tapAt, 0L)) {
+            powerPolicy.recordAction(PowerSlot.SECOND, powerTimerNow())
+        }
     }
 
     /** Há um mini-evento já lido e ainda fresco? Usa os mesmos gatilhos do combatTick. O combo usa isto para sair cedo. */
@@ -890,39 +933,27 @@ class Brain(
         trying("Executando combo")
         val th = cfg.powerPct / 100.0
         val total = cfg.comboSwipes
-        val batch = cfg.comboBatch.coerceIn(1, 4)
         var done = 0
         while (!paused && done < total) {
-            val n = minOf(batch, total - done)
-            val segs = ArrayList<SwipeSeg>(n)
-            repeat(n) {
-                val y = h * (0.38f + Random.nextFloat() * 0.27f)
-                val x1 = w * (0.56f + Random.nextFloat() * 0.08f)
-                val x2 = x1 + w * (0.14f + Random.nextFloat() * 0.06f)   // máx ≈ 0,84: longe dos botões do Android
-                segs.add(SwipeSeg(x1, y, x2, y, 40L + Random.nextInt(20)))
-            }
+            val y = h * (0.38f + Random.nextFloat() * 0.27f)
+            val x1 = w * (0.56f + Random.nextFloat() * 0.08f)
+            val x2 = x1 + w * (0.14f + Random.nextFloat() * 0.06f) // máx ≈ 0,84: longe dos botões do Android
+            val duration = 40L + Random.nextInt(20)
             val gapMs = if (cfg.comboGapMs > 0) {
                 ceil(cfg.comboGapMs * 1.3).toLong().coerceAtLeast(cfg.comboGapMs + 1L)
             } else {
-                ceil(segs.map { it.dur }.average() * 0.30).toLong().coerceAtLeast(2L)
+                ceil(duration * 0.30).toLong().coerceAtLeast(2L)
             }
-            // Lote: vários arrastos num único gesto (menos ida e volta ao sistema). Com lote 1 é o comportamento antigo.
-            if (n == 1) {
-                val s = segs[0]
-                g.swipe(s.x1, s.y1, s.x2, s.y2, s.dur)
-                delay(gapMs)
-            } else {
-                g.swipeBatch(segs, gapMs)
-            }
-            done += n
-            // O vigia já lê o texto do evento, a barra e os poderes em paralelo. Aqui só se consulta o resultado (custo zero)
-            // e sai na hora se apareceu um minigame ou um poder carregou. Se o vigia não estiver rodando, pede a leitura do texto.
+            // Um arrasto por gesto permite interromper o combo assim que o poder ficar pronto.
+            g.swipe(x1, y, x2, y, duration)
+            delay(gapMs)
+            done++
+            // O vigia lê em paralelo; um resultado com mais de 50 ms é reavaliado na captura mais recente.
             if (!evBusy.get() && now() - lastEvCheck >= evGap()) cap.latest()?.let { scanEvent(it) }
             if (eventReady() || barReady()) return
-            // Cada bloco padrão tem 2 arrastos. Dá um microintervalo para o vigia publicar o quadro
-            // atualizado e tenta a ultimate antes de disparar o próximo bloco (2 + 2 + 2...).
-            if (n >= 2 && done < total) delay(30L)
-            val c = freshPower(th, maxAgeMs = if (n >= 2) 100L else 300L)
+            // Mantém o microintervalo de 30 ms a cada dois arrastos e confere os poderes após cada um.
+            if (done % 2 == 0 && done < total) delay(30L)
+            val c = freshPower(th, maxAgeMs = 50L)
             if (c != null && useReadyPower(c, g, w, h)) return
         }
         if (cfg.block && !paused) g.block(w, h, 350)
@@ -1040,6 +1071,7 @@ class Brain(
         val powerSettings = PowerSettings(cfg.usePower1, cfg.usePower2, cfg.power1AfterSec)
         val powerPct = cfg.powerPct
         val lastPower2At = powerPolicy.lastPower2At
+        val timerNow = powerTimerNow()
         scope.launch(Dispatchers.IO) {
             runCatching {
                 dir.mkdirs()
@@ -1056,6 +1088,7 @@ class Brain(
                     sb.append(",\"usar_poder2\":").append(powerSettings.usePower2)
                     sb.append(",\"poder1_apos_s\":").append(powerSettings.power1AfterSec)
                     sb.append(",\"power_pct\":").append(powerPct)
+                    sb.append(",\"timer_elapsed_ms\":").append(timerNow)
                     sb.append(",\"ultimo_poder2_ms\":").append(lastPower2At)
                     sb.append(",\"hud\":").append(f3(sn.hud())).append(",\"roxo\":").append(f3(sn.purple()))
                     sb.append(",\"slots\":[")

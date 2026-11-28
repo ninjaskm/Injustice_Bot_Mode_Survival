@@ -2,13 +2,20 @@ package com.matheus.bot
 
 /** Estado de tentativas/cooldown. A ordem das decisões puras fica em [CombatDecision]. */
 internal class PowerPolicy(private val config: BotConfig) {
+    private val timerSafetyLimitMs = 30_000L
     private val attemptGuard = PowerAttemptGuard()
 
-    var lastPower2At: Long = 0L
+    @Volatile var lastPower2At: Long = 0L
         private set
 
-    fun resetTimer(now: Long) {
-        lastPower2At = now
+    /** Marca a base inicial uma vez; mudanças de tela nunca zeram o tempo decorrido. */
+    fun initializeTimer(now: Long) {
+        if (lastPower2At == 0L) lastPower2At = now
+    }
+
+    /** Evita que uma confirmação visual perdida deixe o contador passar de 30 s. */
+    fun resetTimerIfOverdue(now: Long) {
+        if (lastPower2At != 0L && now - lastPower2At >= timerSafetyLimitMs) lastPower2At = now
     }
 
     /** Recebe a observação produzida pela leitura da tela e aplica cooldown; nenhum gesto é executado aqui. */
