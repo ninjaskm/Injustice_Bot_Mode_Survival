@@ -1063,7 +1063,7 @@ class Brain(
     }
 
     /**
-     * Combo em grupos de seis: cada arrasto dura 100 ms, espaça os inícios em cerca de 200 ms e pausa 900 ms após o grupo.
+     * Combo em grupos de seis: cada arrasto dura 100 ms, espaça os inícios em cerca de 200 ms e pausa 500 ms após o grupo.
      * Cada intervalo consulta poderes e minigames; qualquer poder elegível interrompe o ritmo e passa pela política atual.
      */
     private suspend fun combo(g: BotAccessibilityService, w: Int, h: Int) {
@@ -1092,9 +1092,9 @@ class Brain(
             if (comboInterrupt(g, w, h, th)) return
 
             if (inCycle == 6 || done == total) {
-                // Pausa de 900 ms com checagem contínua: poder carregado ou minigame interrompe imediatamente.
+                // Pausa de 500 ms com checagem contínua: poder carregado ou minigame interrompe imediatamente.
                 inCycle = 0
-                if (waitComboPeriod(900L, g, w, h, th)) return
+                if (waitComboPeriod(500L, g, w, h, th)) return
             } else {
                 // Mantém cerca de 200 ms entre o início de cada arrasto do grupo.
                 val until = strokeStartedAt + 200L

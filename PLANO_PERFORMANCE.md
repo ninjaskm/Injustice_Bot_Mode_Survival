@@ -35,7 +35,7 @@ Conferidos no código em 28/11/2026:
 | Arrastos por ciclo de combo (padrão) | 6 | `BotConfig.comboSwipes` |
 | Duração de cada arrasto de combo | 100 ms | `Brain.combo()` |
 | Intervalo aproximado entre inícios de arrasto | 200 ms | `Brain.combo()` |
-| Pausa monitorada após grupo de seis | 900 ms | `Brain.combo()` |
+| Pausa monitorada após grupo de seis | 500 ms | `Brain.combo()` |
 | Limiar padrão de aceitação de arte | 50% | `BotConfig.artAccept` |
 | Passo base da procura de personagem | 190 ms | `TeamSwap` |
 | Passo de procura de equipamento | 240 ms | `TeamSwap` |
