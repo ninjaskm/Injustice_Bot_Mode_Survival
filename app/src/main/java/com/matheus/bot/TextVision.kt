@@ -43,11 +43,24 @@ class TextVision {
         val src = if (inv > 1f)
             Bitmap.createScaledBitmap(cropped, maxW, (cropped.height / inv).toInt().coerceAtLeast(1), true)
         else cropped
+        fun recycleTemporaryBitmaps() {
+            if (src !== cropped && !src.isRecycled) src.recycle()
+            if (cropped !== bmp && !cropped.isRecycled) cropped.recycle()
+        }
         val tOcr = System.nanoTime()
         val res = suspendCancellableCoroutine<com.google.mlkit.vision.text.Text?> { c ->
-            rec.process(InputImage.fromBitmap(src, 0))
-                .addOnSuccessListener { if (c.isActive) c.resume(it) }
-                .addOnFailureListener { if (c.isActive) c.resume(null) }
+            val task = runCatching { rec.process(InputImage.fromBitmap(src, 0)) }.getOrNull()
+            if (task == null) {
+                recycleTemporaryBitmaps()
+                if (c.isActive) c.resume(null)
+            } else {
+                // O bitmap só pode ser reciclado quando o ML Kit terminar. O listener também limpa
+                // a imagem se a coroutine do OCR for cancelada antes da resposta.
+                task.addOnCompleteListener { completed ->
+                    recycleTemporaryBitmaps()
+                    if (c.isActive) c.resume(completed.takeIf { it.isSuccessful }?.result)
+                }
+            }
         }
         Perf.addUs("ocr ${src.width}x${src.height}", (System.nanoTime() - tOcr) / 1000)
         val out = ArrayList<Word>()

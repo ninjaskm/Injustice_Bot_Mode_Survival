@@ -2,7 +2,7 @@
 
 App Android (Kotlin) que joga sozinho o modo "Sobrevivente" de um jogo de cartas/combate em **paisagem**. O bot **lê a tela** e age por toques e arrastos, sem marcar botões na mão e sem calibração:
 
-- **Texto** (OCR offline, Google ML Kit): reconhece botões e telas (SOBREVIVENTE, LUTAR/REPETIR, AVANÇAR, CONTINUAR, FECHAR, PARAR E RECEBER, EQUIPE, CRIE SUA EQUIPE, GIRE A RODA etc.) e os textos dos mini-eventos.
+- **Texto** (OCR offline, Google ML Kit): reconhece botões e telas (SOBREVIVENTE, LUTAR/REPETIR, AVANÇAR, CONTINUAR, FECHAR, PARAR E RECEBER, EQUIPE, CRIE SUA EQUIPE, GIRE A RODA, PARTIDA etc.) e os textos dos mini-eventos.
 - **Forma/cor** (OpenCV 4.9, sem template, exceto a arte das cartas): detecta combate (barras azuis + slots roxos), brilho/rosa/X vermelho dos slots de poder, círculo da bolinha, círculo da barra de encher, seta de arrastar, barra do ping pong, caveira/X do time morto.
 - **Arte das cartas** (OpenCV, *template matching*): ajuda o OCR a separar versões da mesma carta na montagem de times.
 - **Mãos**: um Serviço de Acessibilidade executa os gestos (toque, rajada de toques, arrasto, lote de arrastos, rolagem, 2 dedos).
@@ -232,12 +232,14 @@ Com o botão de lutar disponível: `LOBBY_VIVO`, zera os votos e toca em LUTAR (
 Sem ele: soma **votos** de morte (X do botão = +2, caveira = +2, nenhum validador = +1 por leitura); com **≥ 3** é `LOBBY_MORTO`. No time 1 chama a troca para o time 2 (seção 8) e, se der certo, `team = 2`; se falhar, pausa com a mensagem do erro. No time 2: "Fim do ciclo. Pausado.".
 
 ### Roleta
-Arrasto rápido para a **esquerda** de (74%, 62%) a (20%, 62%) em 200 ms. Depois de 700 ms, se o combate ainda não apareceu, repete **uma vez** por segurança. Espera até 4,5 s (1,2 s se os dois gestos falharam), saindo assim que o combate aparecer. Guarda `debug/roleta_disparou_*` nas 5 primeiras vezes para conferir se disparou em tela errada.
+Reconhece também `PARTIDA` no título superior, além de `GIRE`/`SORTEAR` ou `RODA` junto de `RECOMPENSAS`/`PARTIDA`. Arrasto rápido para a **esquerda** de (74%, 62%) a (20%, 62%) em 200 ms. Depois de 700 ms, se o combate ainda não apareceu, repete **uma vez** por segurança. Espera até 4,5 s (1,2 s se os dois gestos falharam), saindo assim que o combate aparecer. Guarda `debug/roleta_disparou_*` nas 5 primeiras vezes para conferir se disparou em tela errada.
 
 ### Detecção de combate
 - `isCombat()` (estrito): barras de vida azuis no topo (`hud > 0,02`) **e** slots roxos embaixo (`purple > 0,10`).
+- Um texto recente de minigame ou a barra confirmada também conta como evidência de combate; isso mantém o jogo reconhecido quando efeitos/animações apagam temporariamente as barras.
 - Evidência fraca (só fora da proteção de montagem): já estando em combate, basta `isCombatLoose()` (`hud > 0,008` **ou** `purple > 0,04`); ou, em tela desconhecida, `purple > 0,25`.
 - Com evidência fraca, de 1 em 1 s o OCR confere se não é um menu de verdade (AVANÇAR, FECHAR...).
+- `VITÓRIA` no alto reconhece o resultado mesmo quando a captura vem antes do botão `AVANÇAR`; o Brain espera o botão em vez de continuar o combo.
 - Sem HUD no meio da luta (animações/efeitos), por até 25 voltas continua batendo (combo) e só pergunta ao OCR de ~1 em 1 s se surgiu um botão.
 
 ### Combate (`combatTick`)
@@ -275,7 +277,7 @@ Ele só **percebe**; quem age é o Brain. Enquanto um minigame roda (`watcherHol
 ## 7. Mini-eventos (minigames)
 
 ### Detecção
-O texto do canto superior direito (região `0,50..0,95 × 0,15..0,33`) é lido por OCR **em segundo plano** (no máximo uma leitura por vez; intervalo de 90 ms na janela de 8 s após um poder, 300 ms no resto). O resultado vale por 1,5 s. `Brain.miniOf` é o **único** lugar que decide qual minigame é, nesta ordem:
+O texto da faixa superior direita (região `0,42..0,98 × 0,12..0,36`) é lido por OCR **em segundo plano** (no máximo uma leitura por vez; intervalo mínimo de 10 ms na janela de 8 s após um poder, 300 ms no resto). O recorte também alcança o começo de "PASSE O DEDO RÁPIDO". Os bitmaps temporários são reciclados quando o ML Kit termina. O resultado vale por 1,5 s. `CombatDecision.minigame` é o **único** lugar que decide qual minigame é, nesta ordem:
 
 1. contém `ARREMESS` (o jogo mostra "TOQUE PARA ARREMESSAR") → **PING PONG**
 2. contém `PASSE` ou `DEDO` → **SETA**

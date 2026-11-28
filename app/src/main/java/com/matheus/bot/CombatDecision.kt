@@ -94,4 +94,15 @@ internal object CombatDecision {
         allowGenericBar && event.has("ENCHER") && event.has("BARRA") -> MiniGameKind.BARRA
         else -> null
     }
+
+    /** Um rótulo recente de minigame ou a barra confirmada também prova que a tela ainda é de combate. */
+    fun activeMinigameCue(
+        event: Screen?,
+        eventAgeMs: Long,
+        barConfirmed: Boolean,
+        barAgeMs: Long,
+        allowGenericBar: Boolean,
+    ): Boolean =
+        (event != null && eventAgeMs in 0L..600L && minigame(event, allowGenericBar) != null) ||
+            (allowGenericBar && barConfirmed && barAgeMs in 0L..800L)
 }

@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.ceil
 import kotlin.random.Random
 
-/** Os minigames dos especiais. A decisão de qual é fica toda em Brain.miniOf (um único lugar). */
+/** Tipos de tela de menu e autorização de roleta. Regras puras de minigame ficam em CombatDecision. */
 private enum class MenuPrep { CONTINUAR, LOBBY_SOBREVIVENCIA }
 private enum class RoulettePermit { SCREEN_RECOGNIZED, LUTAR_PREINIT }
 data class BrainDebugSnapshot(val currentScreen: String, val expectedScreen: String, val attempt: String)
@@ -138,7 +138,7 @@ class Brain(
     private fun rouletteExpected(): Boolean = now() < rouletteExpectedUntil
     /** Indícios fortes suficientes para reconhecer a tela da roleta sem depender de uma expectativa anterior. */
     private fun rouletteScreenRecognized(s: Screen): Boolean =
-        s.has("GIRE") || s.has("SORTEAR") ||
+        s.has("PARTIDA", yMax = 0.12f) || s.has("GIRE") || s.has("SORTEAR") ||
             (s.has("RODA", yMax = 0.35f) && s.hasAny("RECOMPENSAS", "PARTIDA"))
 
     /** A tela pode cortar o título; estes indícios fracos só valem dentro do fluxo armado por LUTAR/REPETIR. */
@@ -235,9 +235,16 @@ class Brain(
                         continue
                     }
                     val strict = snap.isCombat()
+                    val recentMiniCue = CombatDecision.activeMinigameCue(
+                        event = evScreen,
+                        eventAgeMs = now() - evAt,
+                        barConfirmed = barConfirmed != null,
+                        barAgeMs = now() - barConfirmedAt,
+                        allowGenericBar = cfg.barGame && now() < evWindowUntil,
+                    )
                     // Evidência fraca de luta também vale: já em combate (sinal folgado) ou numa "tela desconhecida" com os
                     // slots roxos de poder bem visíveis (era o caso do bot ficar preso em "desconhecida" no meio da luta).
-                    val fightish = strict || (!guarded && ((last == Sc.COMBATE && snap.isCombatLoose()) ||
+                    val fightish = strict || (!guarded && (recentMiniCue || (last == Sc.COMBATE && snap.isCombatLoose()) ||
                         (last == Sc.DESCONHECIDA && lastPur > 0.25)))
                     if (fightish) {
                         // Com evidência fraca, de 1 em 1 s confere pelo texto se não é um menu de verdade (AVANÇAR, FECHAR...).
@@ -437,6 +444,12 @@ class Brain(
             fechar != null -> { enter(Sc.FECHAR); tapW(g, fechar, bmp); delay(800) }
             avancar != null -> { enter(Sc.AVANCAR); tapW(g, avancar, bmp); delay(100) }
             continuar != null -> { enter(Sc.CONTINUAR); tapW(g, continuar, bmp); delay(100) }
+            // A captura de vitória pode aparecer antes do botão AVANÇAR. Reconhece o resultado e espera o botão sem continuar o combo.
+            s.has("VITORIA", yMax = 0.28f) -> {
+                enter(Sc.AVANCAR)
+                trying("Vitória reconhecida: aguardando AVANÇAR")
+                delay(250)
+            }
             // Tela de detalhes do personagem (abriu sem querer): tem EQUIPAMENTO + MELHORIAS DE SUPORTE / NÍVEL ATUAL / CRÍTICO.
             // Fecha tocando no MEIO do personagem (o quadrado com o modelo 3d, à esquerda), abaixo do painel flutuante do bot.
             // A montagem de times trata essa tela sozinha (TeamSwap.openEquip), por isso isto só roda fora dela.
@@ -858,7 +871,7 @@ class Brain(
             try {
                 // O recorte é pequeno e o texto do evento é grande; 640 px mantém as letras legíveis
                 // e corta a maior parte dos pixels que o OCR precisa processar nos quadros de combate.
-                val result = text.read(bmp, 0.50f, 0.15f, 0.95f, 0.33f, maxWidth = 640)
+                val result = text.read(bmp, 0.42f, 0.12f, 0.98f, 0.36f, maxWidth = 640)
                 if (capturedAt >= evAfter) {
                     evScreen = result
                     evAt = capturedAt

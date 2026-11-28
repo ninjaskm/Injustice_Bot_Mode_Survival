@@ -34,7 +34,7 @@ class CombatFrameReplayInstrumentedTest {
                 val readPower = PowerObservation.fromHeuristicArray(
                     Heur.power(bitmap, frame.powerPct / 100.0, 0.04)
                 )
-                val readEvent = textVision.read(bitmap, 0.50f, 0.15f, 0.95f, 0.33f, maxWidth = 640)
+                val readEvent = textVision.read(bitmap, 0.42f, 0.12f, 0.98f, 0.36f, maxWidth = 640)
                 val readMini = CombatDecision.minigame(readEvent, frame.allowGenericBar)
                 val readCandidates = readPower?.let {
                     CombatDecision.powerCandidates(it, frame.powerSettings, frame.capturedAt, frame.lastPower2At)
