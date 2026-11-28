@@ -21,6 +21,10 @@ class BotConfig(ctx: Context) {
             if (p.getInt("phaseSec", 15) == 15) edit.putInt("phaseSec", 17)
             edit.putBoolean("phaseSec17DefaultApplied", true).apply()
         }
+        // A antecipação antiga foi aprendida para movimento horizontal; descarta só esse valor ao mudar para rastreio vertical.
+        if (!p.getBoolean("pingVerticalTimingApplied", false)) {
+            p.edit().putInt("pingLearnedLeadMs", -1).putBoolean("pingVerticalTimingApplied", true).apply()
+        }
     }
 
     /** Depois de N lutas, vai em "Parar e receber". 0 = só para quando o time morrer. */

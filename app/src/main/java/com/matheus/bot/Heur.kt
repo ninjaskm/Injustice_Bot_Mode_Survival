@@ -346,18 +346,19 @@ object Heur {
         return out
     }
 
-    /** PING PONG: faixa horizontal da agulha e centro da ampulheta (medidas na imagem de referência). */
-    const val PING_X0 = 0.40f
-    const val PING_X1 = 0.75f
-    const val PING_Y0 = 0.47f
-    const val PING_Y1 = 0.52f
+    /** Pingue-pongue: coluna vertical da agulha e centro do alvo, calibrados pela captura de referência. */
+    const val PING_X0 = 0.535f
+    const val PING_X1 = 0.595f
+    const val PING_Y0 = 0.08f
+    const val PING_Y1 = 0.88f
     const val PING_CENTER_X = 0.565f
+    const val PING_CENTER_Y = 0.445f
 
     /**
-     * Perfil do PING PONG: para cada uma de `bins` colunas (esquerda para direita, cobrindo PING_X0..PING_X1),
-     * a fração de pixels brilhantes na faixa da agulha. Recorta antes de converter, então é barato.
+     * Perfil do PING PONG: para cada uma de `bins` linhas (cima para baixo, cobrindo PING_Y0..PING_Y1),
+     * a fração de pixels brilhantes na coluna da agulha. Recorta antes de converter para processar quadros rapidamente.
      */
-    fun pingProfile(bmp: Bitmap, bins: Int): FloatArray {
+    fun pingProfileVertical(bmp: Bitmap, bins: Int): FloatArray {
         val x0 = (PING_X0 * bmp.width).toInt().coerceIn(0, bmp.width - 2)
         val y0 = (PING_Y0 * bmp.height).toInt().coerceIn(0, bmp.height - 2)
         val x1 = (PING_X1 * bmp.width).toInt().coerceIn(x0 + 1, bmp.width)
@@ -367,11 +368,11 @@ object Heur {
         val gray = Mat(); Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
         // A agulha da referência é azul/ciano; em escala de cinza fica abaixo do branco da interface.
         val m = Mat(); Imgproc.threshold(gray, m, 95.0, 1.0, Imgproc.THRESH_BINARY)
-        val cols = Mat(); Core.reduce(m, cols, 0, Core.REDUCE_AVG, CvType.CV_32F)
-        val small = Mat(); Imgproc.resize(cols, small, Size(bins.toDouble(), 1.0), 0.0, 0.0, Imgproc.INTER_AREA)
+        val rows = Mat(); Core.reduce(m, rows, 1, Core.REDUCE_AVG, CvType.CV_32F)
+        val small = Mat(); Imgproc.resize(rows, small, Size(1.0, bins.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
         val out = FloatArray(bins)
         small.get(0, 0, out)
-        rgba.release(); gray.release(); m.release(); cols.release(); small.release()
+        rgba.release(); gray.release(); m.release(); rows.release(); small.release()
         return out
     }
 

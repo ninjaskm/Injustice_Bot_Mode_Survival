@@ -1036,21 +1036,21 @@ class Brain(
         val dataDir = File(debugDir, "dataset")
         while (currentCoroutineContext().isActive) {
             if (paused || last != Sc.COMBATE) { perceived = null; delay(80); continue }
+            // O minigame faz sua própria captura contínua. Não consuma quadros em paralelo enquanto ele está ativo.
+            if (watcherHold) { delay(10); continue }
             val fr = cap.latestFrame()
             if (fr == null || fr.first === lastBmp) { delay(4); continue }
             val b = fr.first
             lastBmp = b
             try {
-                if (!watcherHold) {
-                    // Comece a leitura do minigame antes das heurísticas dos poderes; logo após o especial, cada quadro conta.
-                    scanEvent(b, fr.second)
-                    val th = cfg.powerPct / 100.0
-                    val p = Perf.time("watch_power") {
-                        PowerObservation.fromHeuristicArray(Heur.power(b, th, 0.04))
-                    }
-                    if (p != null) perceived = Perceived(fr.second, p)
-                    watchBar(b)
+                // Comece a leitura do minigame antes das heurísticas dos poderes; logo após o especial, cada quadro conta.
+                scanEvent(b, fr.second)
+                val th = cfg.powerPct / 100.0
+                val p = Perf.time("watch_power") {
+                    PowerObservation.fromHeuristicArray(Heur.power(b, th, 0.04))
                 }
+                if (p != null) perceived = Perceived(fr.second, p)
+                watchBar(b)
                 if (cfg.record) record(b, fr.second, dataDir)
             } catch (e: Exception) {
                 // uma leitura ruim não pode derrubar o vigia
@@ -1252,10 +1252,9 @@ class Brain(
     }
 
     /**
-     * PING PONG (texto do jogo: "TOQUE PARA ARREMESSAR"): UM toque só, na hora em que a agulha horizontal passa pelo centro
-     * da ampulheta. Em vez de um atraso fixo, o bot ACOMPANHA a agulha:
-     *  1) A cada quadro lê a faixa horizontal e guarda, por coluna, o menor brilho já visto (o fundo parado). O marcador é o que aparece
-     *     de brilhante por cima desse fundo (Heur.pingProfile + pingMarker). Funciona para qualquer seta/linha clara que se mova.
+     * PING PONG (OCR do jogo: "TOQUE PARA ARREMESSAR"): acompanha a agulha que desce pelo centro da ampulheta e toca ao cruzar o alvo.
+     * A cada captura lê uma coluna vertical estreita e guarda, por linha, o menor brilho já visto (fundo parado); o marcador móvel
+     * é a faixa que aparece mais brilhante que esse fundo. A captura é dedicada a este minigame enquanto `watcherHold` está ligado.
      *  2) Com 3 posições seguidas na mesma direção tira a velocidade e calcula quanto falta para chegar ao centro.
      *  3) Se ele vai PARA o centro, prevê a chegada, compensa o atraso do toque aprendido e toca.
      *     Se está se afastando, espera ele voltar (bate e volta). Se nunca achar o marcador (2,5 s), toca uma vez mesmo assim.
@@ -1265,7 +1264,7 @@ class Brain(
         val k = tossDebug
         if (k < 2) tossDebug++
         val rec = k < 2
-        val n = 100
+        val n = 160
         val bg = FloatArray(n) { 1f }
         val ts = ArrayList<Long>()
         val ys = ArrayList<Float>()
@@ -1282,25 +1281,23 @@ class Brain(
         var vTap = 0f
         var idxTap = 0
         var frames = 0
-        var saved = 0
         var tapped = false
         var why = ""
         while (currentCoroutineContext().isActive && !paused && now() - t0 < 7000) {
             val fr = cap.latestFrame()
-            if (fr == null) { delay(5); continue }
+            if (fr == null) { delay(1); continue }
             val b = fr.first
-            if (b === lastBmp) { delay(3); continue }   // quadro repetido (a tela não mudou): não conta como nova leitura
+            if (b === lastBmp) { delay(1); continue }   // quadro repetido: consulta de novo quase imediatamente
             lastBmp = b
             Perf.gap("ping_gap")
             val tf = fr.second   // horário REAL da captura do quadro (ms) quando o carimbo é confiável; senão, o de agora
-            val prof = Perf.time("ping_profile") { Heur.pingProfile(b, n) }
+            val prof = Perf.time("ping_profile_vertical") { Heur.pingProfileVertical(b, n) }
             val y = if (frames >= 1) pingMarker(prof, bg) else null
             for (i in 0 until n) if (prof[i] < bg[i]) bg[i] = prof[i]
             frames++
             if (y != null) { ts.add(tf); ys.add(y) }
             if (rec) {
-                log.append("${tf - t0}ms x=${if (y != null) "%.3f".format(y) else "-"}\n")
-                if (saved < 40 && frames % 2 == 0) { savePingCrop(b, "pp${k}_%02d_${tf - t0}ms".format(saved)); saved++ }
+                log.append("${tf - t0}ms y=${if (y != null) "%.3f".format(y) else "-"}\n")
             }
             val m = ys.size
             if (m >= 3) {
@@ -1309,18 +1306,18 @@ class Brain(
                 val span = tc - ta
                 if ((yb - ya) * (yc - yb) > 0f && span in 1L..300L) {   // mesma direção nos 3 pontos e pontos próximos no tempo
                     val v = (yc - ya) / (span / 1000f)               // proporção da largura por segundo
-                    val toward = (Heur.PING_CENTER_X - yc) * v > 0f
+                    val toward = (Heur.PING_CENTER_Y - yc) * v > 0f
                     if (toward && kotlin.math.abs(v) >= 0.05f) {
-                        val remaining = (Heur.PING_CENTER_X - yc) / v - (now() - tc) / 1000f - lead / 1000f
+                        val remaining = (Heur.PING_CENTER_Y - yc) / v - (now() - tc) / 1000f - lead / 1000f
                         if (rec) log.append("  v=%.3f falta=%.3f s\n".format(v, remaining))
                         if (remaining <= 0.12f) {
                             if (remaining > 0f) delay((remaining * 1000f).toLong())
                             tReq = now()
-                            yEst = yc + v * ((tReq - tc) / 1000f)   // onde o marcador deve estar no instante do pedido
+                            yEst = yc + v * ((tReq - tc) / 1000f)   // posição vertical prevista no instante do pedido
                             vTap = v
                             idxTap = ys.size
                             // O toque sai em paralelo: o bot continua lendo quadros para ver QUANDO o marcador cruza o centro de verdade.
-                            tapJob = scope.launch { if (!paused) g.tap(w * Heur.PING_CENTER_X, h * 0.50f) }
+                            tapJob = scope.launch { if (!paused) g.tap(w * Heur.PING_CENTER_X, h * Heur.PING_CENTER_Y) }
                             tapped = true
                             why = "v=%.2f".format(v)
                             break
@@ -1331,7 +1328,7 @@ class Brain(
             if (ys.isEmpty() && now() - t0 > 2500) { why = "sem marcador"; break }
         }
         if (!tapped && !paused) {
-            g.tap(w * Heur.PING_CENTER_X, h * 0.50f)   // último recurso: um toque (não achou o marcador ou não alinhou a tempo)
+            g.tap(w * Heur.PING_CENTER_X, h * Heur.PING_CENTER_Y)   // último recurso no centro real do indicador vertical
             if (why.isEmpty()) why = "tempo esgotado"
         }
         // Registro do acerto: depois do toque, 600 ms de quadros para ver quando o marcador cruzou o centro de verdade.
@@ -1345,18 +1342,18 @@ class Brain(
             var lb: Bitmap? = lastBmp
             while (currentCoroutineContext().isActive && !paused && now() < endAt) {
                 val fr2 = cap.latestFrame()
-                if (fr2 == null) { delay(5); continue }
-                if (fr2.first === lb) { delay(3); continue }
+                if (fr2 == null) { delay(1); continue }
+                if (fr2.first === lb) { delay(1); continue }
                 lb = fr2.first
-                val prof2 = Heur.pingProfile(fr2.first, n)
+                val prof2 = Heur.pingProfileVertical(fr2.first, n)
                 val y2 = pingMarker(prof2, bg)
                 if (y2 != null) { ts.add(fr2.second); ys.add(y2) }
             }
             tj.join()
             var cross = -1L
             for (i in maxOf(idxTap - 1, 0) until ys.size - 1) {
-                val a = ys[i] - Heur.PING_CENTER_X
-                val c2 = ys[i + 1] - Heur.PING_CENTER_X
+                val a = ys[i] - Heur.PING_CENTER_Y
+                val c2 = ys[i + 1] - Heur.PING_CENTER_Y
                 if (a * c2 <= 0f && ys[i + 1] != ys[i]) {
                     cross = ts[i] + ((ts[i + 1] - ts[i]) * (-a / (c2 - a))).toLong()
                     break
@@ -1369,7 +1366,7 @@ class Brain(
                 cfg.pingLearnedLeadMs = (lead - adjustment).coerceIn(0L, 400L).toInt()
             }
             val linha = "${java.util.Date()} modo=auto lead=${lead}ms atrasoToque=${ovMed ?: -1}ms " +
-                "v=${"%.3f".format(vTap)} xNoPedido=${"%.3f".format(yEst)} " +
+                "v=${"%.3f".format(vTap)} yNoPedido=${"%.3f".format(yEst)} " +
                 (if (cross >= 0) "cruzouApos=${cross - tReq}ms erroPrevisao=$error" else "cruzou=nao_visto") + "\n"
             runCatching { File(debugDir, "pingpong_acertos.txt").appendText(linha) }
             if (rec) log.append(linha)
@@ -1383,7 +1380,7 @@ class Brain(
         delay(if (sampled) 600L else 1200L)
     }
 
-    /** Posição horizontal (proporção da largura da tela) da mancha móvel mais brilhante que o fundo. */
+    /** Posição vertical (proporção da altura da tela) da mancha móvel mais brilhante que o fundo. */
     private fun pingMarker(prof: FloatArray, bg: FloatArray): Float? {
         var bestMass = 0f
         var bestPos = 0f
@@ -1399,10 +1396,10 @@ class Brain(
             } else i++
         }
         if (bestMass < 0.35f) return null
-        return Heur.PING_X0 + bestPos / prof.size * (Heur.PING_X1 - Heur.PING_X0)
+        return Heur.PING_Y0 + bestPos / prof.size * (Heur.PING_Y1 - Heur.PING_Y0)
     }
 
-    /** Grava só a faixa horizontal da agulha para conferir o movimento depois. */
+    /** Grava só a coluna vertical da agulha para conferir o movimento depois. */
     private fun savePingCrop(b: Bitmap, tag: String) {
         runCatching {
             val c = Bitmap.createBitmap(b, (Heur.PING_X0 * b.width).toInt(), (Heur.PING_Y0 * b.height).toInt(), ((Heur.PING_X1 - Heur.PING_X0) * b.width).toInt(), ((Heur.PING_Y1 - Heur.PING_Y0) * b.height).toInt())
