@@ -167,6 +167,7 @@ class TeamSwap(
 
     /** Todas as chaves de equipamento do projeto (times 1 e 2): serve para reconhecer um item que não é o esperado. */
     private val allGearKeys: List<String> by lazy { (equip1 + equip2).flatten().map { it.key }.distinct() }
+    private val allKnownGearKeys: List<String> by lazy { (allGearKeys + TeamCatalog.otherGearKeys).distinct() }
 
     /**
      * O quadrado idx está com o nome de OUTRO equipamento conhecido (não o pedido)? Devolve o texto lido, ou null se está vazio,
@@ -184,7 +185,7 @@ class TeamSwap(
         return s.words.firstNotNullOfOrNull { w ->
             if (w.cy !in lay.slotBand || abs(w.cx - lay.slotX[idx.coerceIn(0, 2)]) >= lay.slotDx) return@firstNotNullOfOrNull null
             if (own.any { w.text.contains(it) } && !forbiddenSeen) return@firstNotNullOfOrNull null
-            if ((allGearKeys + TeamCatalog.otherGearKeys).any { k -> w.text.contains(k) }) w.text else null
+            if (allKnownGearKeys.any { k -> w.text.contains(k) }) w.text else null
         }
     }
 
@@ -273,7 +274,7 @@ class TeamSwap(
             val contextSeen = labelTokens.any { expected ->
                 expected != key && expected !in aliases && tokens.any { closeOcrToken(it, expected) }
             }
-            val anotherGearSeen = allGearKeys.any { other -> other != t.key && tokens.any { it.contains(other) } }
+            val anotherGearSeen = allKnownGearKeys.any { other -> other != t.key && tokens.any { it.contains(other) } }
             val forbiddenSeen = t.notSub?.split('|')?.any { bad -> tokens.any { it.contains(bad) } } == true
             if (keySeen && contextSeen && !anotherGearSeen && !forbiddenSeen) return anchor
         }
@@ -476,7 +477,7 @@ class TeamSwap(
                     val expectedText = inSlot(equipmentSlots, list[i], i, lay)
                     val knownWrong = wrongItemName(equipmentSlots, list[i], i, lay) != null
                     val shouldCheckArt = dragged < 0 || dragged == i
-                    val expectedArt = !knownWrong && shouldCheckArt && EquipmentArt.matches(b, list[i].key, lay.slotX[i])
+                    val expectedArt = !knownWrong && shouldCheckArt && EquipmentArt.matches(b, list[i].artKey ?: list[i].key, lay.slotX[i])
                     if (!knownWrong && (expectedText || expectedArt)) done[i] = true
                 }
                 if (done.all { it } && dragged < 0) return null
@@ -623,7 +624,7 @@ class TeamSwap(
                     }
                     val slotsNow = text.read(latest, 0.15f, 0.28f, 0.85f, 0.52f)
                     val alreadyCorrect = inSlot(slotsNow, t, i, lay) ||
-                        (wrongItemName(slotsNow, t, i, lay) == null && EquipmentArt.matches(latest, t.key, lay.slotX[i]))
+                        (wrongItemName(slotsNow, t, i, lay) == null && EquipmentArt.matches(latest, t.artKey ?: t.key, lay.slotX[i]))
                     if (alreadyCorrect) {
                         done[i] = true
                         debug(latest, "equip_${i + 1}_ja_equipado_antes_arrasto")
@@ -658,7 +659,7 @@ class TeamSwap(
                     dragScreen.words.filter {
                         abs(it.cy - w.cy) < 0.012f && abs(it.cx - w.cx) < 0.07f && it.text.contains(w.text) &&
                             // linha que junta o nome de 2 cartas vizinhas tem o centro ENTRE elas (pegava a carta errada): ignora
-                            allGearKeys.none { k -> k != t.key && it.text.contains(k) }
+                            allKnownGearKeys.none { k -> k != t.key && it.text.contains(k) }
                     }.maxByOrNull { it.text.length } ?: w
                 else w
                 val sx = c.cx * dragFrame.width
@@ -1093,7 +1094,7 @@ class TeamSwap(
             for (i in list.indices) {
                 val wrong = wrongItemName(s, list[i], i, lay)
                 val matchesExpected = slotHas(s, list[i], i, lay) || gearNameInSlot(s, list[i], i, lay) ||
-                    (wrong == null && EquipmentArt.matches(frame.first, list[i].key, lay.slotX[i]))
+                    (wrong == null && EquipmentArt.matches(frame.first, list[i].artKey ?: list[i].key, lay.slotX[i]))
                 // Ocupação sem nome reconhecido é inconclusiva: não autoriza sair com um possível item errado.
                 val acceptable = wrong == null && matchesExpected
                 hits[i] = if (acceptable) (hits[i] + 1).coerceAtMost(2) else (hits[i] - 1).coerceAtLeast(0)
@@ -1147,7 +1148,7 @@ class TeamSwap(
             val wrong = wrongItemName(slot, target, idx, lay)
             val expected = wrong == null &&
                 (slotHas(slot, target, idx, lay) || gearNameInSlot(slot, target, idx, lay) ||
-                    EquipmentArt.matches(frame.first, target.key, lay.slotX[idx]))
+                    EquipmentArt.matches(frame.first, target.artKey ?: target.key, lay.slotX[idx]))
             hits = if (expected) hits + 1 else 0
             if (hits >= 2) return true
             delay(20)

@@ -11,6 +11,7 @@ internal class Target(
     val strict: Boolean = false,
     val alt: String? = null,
     val listAlt: String? = null,
+    val artKey: String? = null,
 )
 
 /** Geometria e comportamento da lista/tela de destino durante uma busca. */
@@ -49,7 +50,7 @@ internal object TeamCatalog {
     val equipmentLayout = Layout(floatArrayOf(0.328f, 0.494f, 0.658f), 0.32f, 0.37f..0.47f, 0.09f, 0.62f, 0.09f, 0.765f, 0.293f, true)
 
     private val gearAlt = mapOf(
-        "ARMADURA" to "LEXCORP", "RIFLE" to "PERSONALIZADO", "KAMA" to "REINO", "BASTOES" to "ESCRIMA",
+        "ARMADURA" to "LEXCORP", "KAMA" to "REINO", "BASTOES" to "ESCRIMA",
         "MANHA" to "ENESIMO", "FACAS" to "ADEPTO", "DIVINO" to "CAPACETE",
     )
     // Alternativas únicas para quando o OCR falha na palavra principal, especialmente sobre arte brilhante.
@@ -57,8 +58,8 @@ internal object TeamCatalog {
         "BASTOES" to "ESCRIMA|ENERGIZADOS",
         "KAMA" to "REINO|INFERIOR",
     )
-    private fun gear(label: String, key: String, notSub: String? = null) =
-        Target(label, key, false, notSub = notSub, alt = gearAlt[key], listAlt = gearListAlt[key])
+    private fun gear(label: String, key: String, notSub: String? = null, artKey: String? = null) =
+        Target(label, key, false, notSub = notSub, alt = gearAlt[key], listAlt = gearListAlt[key], artKey = artKey)
 
     /** Outros equipamentos visíveis nas seis capturas; servem para rejeitar um item conhecido no slot errado. */
     val otherGearKeys = listOf(
@@ -71,14 +72,14 @@ internal object TeamCatalog {
     val equip2 = listOf(
         listOf(gear("Placa Peitoral Divina do Quarto Mundo", "PLACA"), gear("Maça Divina do Quarto Mundo", "MACA"),
             gear("Facas de Adepto da Liga dos Assassinos", "FACAS", notSub = "LAMINA")),
-        listOf(gear("Rifle Personalizado", "RIFLE"), gear("Kama do Reino Inferior", "KAMA"),
+        listOf(gear("Rifle Personalizado", "PERSONALIZADO", artKey = "RIFLE"), gear("Kama do Reino Inferior", "KAMA"),
             gear("Estrela da Manhã de Metal Enésimo", "MANHA")),
         listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
             gear("Traje do Caçador de Marte", "CACADOR")),
     )
 
     val equip1 = listOf(
-        listOf(gear("Rifle Personalizado", "RIFLE"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
+        listOf(gear("Rifle Personalizado", "PERSONALIZADO", artKey = "RIFLE"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
             gear("Traje de Hipervelocidade Revestido", "REVESTIDO")),
         listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Estrela da Manhã de Metal Enésimo", "MANHA"),
             gear("Kama do Reino Inferior", "KAMA")),
