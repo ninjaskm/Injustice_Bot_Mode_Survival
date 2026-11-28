@@ -174,10 +174,17 @@ class TeamSwap(
      */
     private fun wrongItemName(s: Screen, t: Target, idx: Int, lay: Layout): String? {
         val own = listOfNotNull(t.key, t.alt)
+        val forbidden = t.notSub?.split('|').orEmpty()
+        val forbiddenSeen = forbidden.any { key ->
+            s.words.any { candidate ->
+                candidate.text.contains(key) && candidate.cy in lay.slotBand &&
+                    abs(candidate.cx - lay.slotX[idx.coerceIn(0, 2)]) < lay.slotDx
+            }
+        }
         return s.words.firstNotNullOfOrNull { w ->
             if (w.cy !in lay.slotBand || abs(w.cx - lay.slotX[idx.coerceIn(0, 2)]) >= lay.slotDx) return@firstNotNullOfOrNull null
-            if (own.any { w.text.contains(it) }) return@firstNotNullOfOrNull null
-            if (allGearKeys.any { k -> w.text.contains(k) }) w.text else null
+            if (own.any { w.text.contains(it) } && !forbiddenSeen) return@firstNotNullOfOrNull null
+            if ((allGearKeys + TeamCatalog.otherGearKeys).any { k -> w.text.contains(k) }) w.text else null
         }
     }
 
@@ -267,7 +274,8 @@ class TeamSwap(
                 expected != key && expected !in aliases && tokens.any { closeOcrToken(it, expected) }
             }
             val anotherGearSeen = allGearKeys.any { other -> other != t.key && tokens.any { it.contains(other) } }
-            if (keySeen && contextSeen && !anotherGearSeen) return anchor
+            val forbiddenSeen = t.notSub?.split('|')?.any { bad -> tokens.any { it.contains(bad) } } == true
+            if (keySeen && contextSeen && !anotherGearSeen && !forbiddenSeen) return anchor
         }
         return null
     }
@@ -295,6 +303,7 @@ class TeamSwap(
     /** A carta tem o subtítulo da versão ERRADA logo acima do nome? `notSub` aceita alternativas separadas por "|". */
     private fun badSub(s: Screen, name: Word, t: Target): Boolean {
         val bads = (t.notSub ?: return false).split('|')
+        if (bads.any { name.text.contains(it) }) return true
         return s.words.any { w -> bads.any { w.text.contains(it) } && abs(w.cx - name.cx) < 0.08f && (name.cy - w.cy) in 0.015f..0.08f }
     }
 

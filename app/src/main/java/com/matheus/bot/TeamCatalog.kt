@@ -57,19 +57,28 @@ internal object TeamCatalog {
         "BASTOES" to "ESCRIMA|ENERGIZADOS",
         "KAMA" to "REINO|INFERIOR",
     )
-    private fun gear(label: String, key: String) = Target(label, key, false, alt = gearAlt[key], listAlt = gearListAlt[key])
+    private fun gear(label: String, key: String, notSub: String? = null) =
+        Target(label, key, false, notSub = notSub, alt = gearAlt[key], listAlt = gearListAlt[key])
+
+    /** Outros equipamentos visíveis nas seis capturas; servem para rejeitar um item conhecido no slot errado. */
+    val otherGearKeys = listOf(
+        "MANOPLAS", "LAMINA", "COMPANHIA", "MATERNA", "BATMOVEL", "VARINHA", "NULIFICACAO", "PISTOLA",
+        "CARBONO", "SHIVA", "MANTO", "GARRAS", "GANCHO", "LAZARO", "KRYPTONITA", "ESPADA",
+        "CRIOPISTOLA", "BATALHA", "ANEL", "SIMBOLO", "PROTOTIPO", "FEITICEIRO", "CHOQUE", "SOCORROS",
+        "CAMPO", "PROTECAO",
+    )
 
     val equip2 = listOf(
         listOf(gear("Placa Peitoral Divina do Quarto Mundo", "PLACA"), gear("Maça Divina do Quarto Mundo", "MACA"),
-            gear("Facas de Adepto da Liga dos Assassinos", "FACAS")),
+            gear("Facas de Adepto da Liga dos Assassinos", "FACAS", notSub = "LAMINA")),
         listOf(gear("Rifle Personalizado", "RIFLE"), gear("Kama do Reino Inferior", "KAMA"),
             gear("Estrela da Manhã de Metal Enésimo", "MANHA")),
-        listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Armadura Peitoral LexCorp V1", "ARMADURA"),
+        listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
             gear("Traje do Caçador de Marte", "CACADOR")),
     )
 
     val equip1 = listOf(
-        listOf(gear("Rifle Personalizado", "RIFLE"), gear("Armadura Peitoral LexCorp V1", "ARMADURA"),
+        listOf(gear("Rifle Personalizado", "RIFLE"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
             gear("Traje de Hipervelocidade Revestido", "REVESTIDO")),
         listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Estrela da Manhã de Metal Enésimo", "MANHA"),
             gear("Kama do Reino Inferior", "KAMA")),
