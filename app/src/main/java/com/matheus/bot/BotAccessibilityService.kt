@@ -66,6 +66,9 @@ class BotAccessibilityService : AccessibilityService() {
 
     suspend fun tap(x: Float, y: Float, dur: Long = 40L) = run(stroke(x, y, x, y, dur))
 
+    /** Dispensa um popup/menu aberto sem tocar em uma coordenada arbitrária do jogo. */
+    fun pressBack(): Boolean = instance?.performGlobalAction(GLOBAL_ACTION_BACK) ?: false
+
     /**
      * Rajada de toques no mesmo ponto em UM só gesto (até 10 toques, um a cada `periodMs`, sem se sobrepor).
      * Bem mais rápido que chamar tap() em sequência, porque cada dispatchGesture tem um custo fixo de ida e volta.
@@ -169,9 +172,4 @@ class BotAccessibilityService : AccessibilityService() {
         return run(first.continueStroke(pth(x2, y2, x2, y2), 0, holdMs.coerceAtLeast(1), false))
     }
 
-    /** Bloqueio: dois dedos ao mesmo tempo. */
-    suspend fun block(w: Int, h: Int, dur: Long) = run(
-        stroke(w * 0.60f, h * 0.45f, w * 0.60f, h * 0.45f, dur),
-        stroke(w * 0.72f, h * 0.55f, w * 0.72f, h * 0.55f, dur),
-    )
 }

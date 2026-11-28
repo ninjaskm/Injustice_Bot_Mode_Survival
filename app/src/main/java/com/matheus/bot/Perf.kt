@@ -25,7 +25,7 @@ class Rolling(private val cap: Int = 31) {
  *  - capture_gap: intervalo entre quadros NOVOS da tela (1000 / média = quadros por segundo);  capture_copy: copiar o quadro novo
  *  - frame_age: idade do quadro quando o bot o pega (agora - carimbo do quadro). Só entra se o carimbo parece válido
  *  - ocr WxH: uma leitura de texto (ML Kit) nesse tamanho de imagem (inclui a espera na fila, se houver)
- *  - snap / power / watch_power / ping_profile: análises de cor e forma
+ *  - snap / power / watch_power / ping_profile_vertical: análises de cor e posição da agulha
  *  - gesture_overhead: do pedido do toque/arrasto até o Android confirmar, menos a duração do próprio gesto (= atraso do toque)
  *  - gesture_overhead_burst / gesture_overhead_batch: o mesmo para a rajada de toques e para o lote de arrastos
  *  - ping_gap: intervalo entre quadros no PING PONG

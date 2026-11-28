@@ -43,13 +43,29 @@ class Snap(val w: Int, val h: Int, private val hsv: Mat, private val gray: Mat) 
      * Combate = slots roxos embaixo + um pouco de azul da vida no topo.
      * O limite do azul é baixo de propósito: com a vida do personagem baixa a barra encolhe e o limite antigo (8%) falhava.
      */
-    fun isCombat(): Boolean = hud() > 0.02 && purple() > 0.10
+    // No Pixel 6 API 34 os slots roxos ficam mais altos e só ~6% da faixa analisada
+    // coincide com a máscara HSV; 10% deixava a luta inteira como "desconhecida".
+    // A barra azul do HUD continua obrigatória para não confundir menus roxos com combate.
+    fun isCombat(): Boolean = hud() > 0.02 && purple() > 0.04
 
     /**
      * Versão folgada, só usada quando o bot JÁ está em combate: basta um dos dois sinais (e bem fraco).
      * Durante especiais e efeitos a barra de vida some um tempo, e o critério normal falhava no meio da luta.
      */
     fun isCombatLoose(): Boolean = hud() > 0.008 || purple() > 0.04
+
+    /** Disco grande com setores dourados e ponteiro central inferior da roleta de sobrevivência. */
+    fun rouletteWheel(): Boolean {
+        val wheelGold = frac(
+            r(0.04f, 0.08f, 0.96f, 0.90f),
+            Scalar(8.0, 45.0, 75.0), Scalar(38.0, 255.0, 255.0),
+        )
+        val pointerGold = frac(
+            r(0.46f, 0.80f, 0.54f, 0.97f),
+            Scalar(8.0, 65.0, 110.0), Scalar(38.0, 255.0, 255.0),
+        )
+        return wheelGold > 0.12 && pointerGold > 0.035
+    }
 
     /** Brilho médio (0..1) do slot de poder 1 (direita), 2 (meio) ou 3 (esquerda). */
     fun slotV(i: Int): Double {
@@ -107,7 +123,47 @@ class Snap(val w: Int, val h: Int, private val hsv: Mat, private val gray: Mat) 
             break
         }
         sub.release(); blur.release(); c.release()
-        return res
+        if (res != null) return res
+
+        // Em capturas compactas o anel pode ficar fino demais para o Hough. O centro branco continua nítido;
+        // aceita-o apenas se houver a barra vertical característica logo acima.
+        val source = Mat(gray, rect)
+        val bright = Mat()
+        Imgproc.threshold(source, bright, 235.0, 255.0, Imgproc.THRESH_BINARY)
+        source.release()
+        val hierarchy = Mat()
+        val contours = ArrayList<MatOfPoint>()
+        try {
+            Imgproc.findContours(bright, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
+            val candidates = contours.asSequence()
+                .filter { val area = Imgproc.contourArea(it); area in 4.0..100.0 }
+                .sortedByDescending { Imgproc.contourArea(it) }
+            for (contour in candidates) {
+                val box = Imgproc.boundingRect(contour)
+                val aspect = box.width.toFloat() / box.height.coerceAtLeast(1)
+                if (aspect !in 0.35f..2.8f) continue
+                val px = rect.x + box.x + box.width / 2f
+                val py = rect.y + box.y + box.height / 2f
+                if (hasBarAbove(px, py)) return PointF((px / w).toFloat(), (py / h).toFloat())
+            }
+        } finally {
+            contours.forEach { it.release() }
+            hierarchy.release(); bright.release()
+        }
+        return null
+    }
+
+    private fun hasBarAbove(px: Float, py: Float): Boolean {
+        val barRect = r(((px - 0.03f * w) / w).toFloat(), ((py - 0.34f * h) / h).toFloat(),
+            ((px + 0.04f * w) / w).toFloat(), ((py - 0.10f * h) / h).toFloat())
+        val bs = Mat(hsv, barRect)
+        val mask = Mat()
+        Core.inRange(bs, Scalar(0.0, 0.0, 160.0), Scalar(180.0, 120.0, 255.0), mask)
+        val col = Mat()
+        Core.reduce(mask, col, 0, Core.REDUCE_AVG, CvType.CV_32F)
+        val best = Core.minMaxLoc(col).maxVal / 255.0
+        bs.release(); mask.release(); col.release()
+        return best >= 0.35
     }
 
     /**
@@ -122,7 +178,9 @@ class Snap(val w: Int, val h: Int, private val hsv: Mat, private val gray: Mat) 
         val blur = Mat()
         Imgproc.GaussianBlur(sub, blur, Size(5.0, 5.0), 1.5)
         val c = Mat()
-        Imgproc.HoughCircles(blur, c, Imgproc.HOUGH_GRADIENT, 1.2, 40.0, 100.0, 26.0, 16, 34)
+        // O círculo de mira passa de 34 px em capturas de 761–800 px de largura; o limite antigo
+        // rejeitava justamente a captura de replay no aparelho, embora a barra vertical estivesse presente.
+        Imgproc.HoughCircles(blur, c, Imgproc.HOUGH_GRADIENT, 1.2, 40.0, 100.0, 26.0, 16, 46)
         var res: PointF? = null
         for (i in 0 until c.cols()) {
             val v = c.get(0, i)
@@ -137,50 +195,14 @@ class Snap(val w: Int, val h: Int, private val hsv: Mat, private val gray: Mat) 
             Core.reduce(m, col, 0, Core.REDUCE_AVG, CvType.CV_32F)
             val best = Core.minMaxLoc(col).maxVal / 255.0   // coluna mais clara: uma linha vertical cheia dá perto de 1
             bs.release(); m.release(); col.release()
-            if (best >= 0.55) { res = PointF((px / w).toFloat(), (py / h).toFloat()); break }
+            if (best >= 0.35) { res = PointF((px / w).toFloat(), (py / h).toFloat()); break }
         }
         sub.release(); blur.release(); c.release()
         return res
     }
 
-    /** Seta de "PASSE O DEDO RÁPIDO": direção (dx,dy; dy=+1 é para baixo), centro (cx,cy) e comprimento, tudo em proporção da tela. */
+    /** Resultado de seta: direção (dx,dy; dy=+1 é para baixo), centro e comprimento em proporção da tela. */
     class Arrow(val dx: Int, val dy: Int, val cx: Float, val cy: Float, val len: Float)
-
-    /** [minArea]/[minAspect] mais altos servem para usar a seta como gatilho (menos falso positivo). */
-    fun arrow(minArea: Double = 600.0, minAspect: Float = 1.5f): Arrow? {
-        val rect = r(0.35f, 0.15f, 0.85f, 0.92f)
-        val sub = Mat(hsv, rect)
-        val m = Mat()
-        Core.inRange(sub, Scalar(100.0, 30.0, 150.0), Scalar(135.0, 160.0, 255.0), m)
-        Imgproc.morphologyEx(m, m, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
-        val cs = ArrayList<MatOfPoint>()
-        Imgproc.findContours(m.clone(), cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
-        val best = cs.maxByOrNull { Imgproc.contourArea(it) }
-        var out: Arrow? = null
-        if (best != null && Imgproc.contourArea(best) > minArea) {
-            val bb = Imgproc.boundingRect(best)
-            val ar = maxOf(bb.width, bb.height).toFloat() / minOf(bb.width, bb.height).coerceAtLeast(1)
-            if (ar >= minAspect) {   // seta é comprida; manchas redondas do cenário não contam
-                val mm = Mat(m, bb)
-                val cx = (rect.x + bb.x + bb.width / 2f) / w
-                val cy = (rect.y + bb.y + bb.height / 2f) / h
-                if (bb.height >= bb.width) {
-                    val n = maxOf(1, bb.height / 4)
-                    val top = Core.countNonZero(mm.rowRange(0, n))
-                    val bot = Core.countNonZero(mm.rowRange(bb.height - n, bb.height))
-                    out = Arrow(0, if (bot > top) 1 else -1, cx, cy, bb.height.toFloat() / h)
-                } else {
-                    val n = maxOf(1, bb.width / 4)
-                    val left = Core.countNonZero(mm.colRange(0, n))
-                    val right = Core.countNonZero(mm.colRange(bb.width - n, bb.width))
-                    out = Arrow(if (right > left) 1 else -1, 0, cx, cy, bb.width.toFloat() / w)
-                }
-                mm.release()
-            }
-        }
-        sub.release(); m.release()
-        return out
-    }
 
     fun release() { hsv.release(); gray.release() }
 }
@@ -248,7 +270,7 @@ object Heur {
         return out
     }
     /**
-     * Versão RÁPIDA de Snap.arrow() para o minigame PASSE O DEDO: recorta a região da seta ANTES de converter (o quadro todo
+     * Detector rápido da seta do minigame PASSE O DEDO: recorta a região antes de converter (o quadro todo
      * 2400x1080 nem chega a virar HSV nem cinza) e já reduz para a mesma escala do Snap (800 de largura no quadro cheio), então
      * os limites de área e formato são os mesmos. Devolve a seta com direção, centro e comprimento em proporção da tela.
      */
@@ -259,43 +281,60 @@ object Heur {
         val x1 = (fx1 * bmp.width).toInt().coerceIn(x0 + 1, bmp.width)
         val y1 = (fy1 * bmp.height).toInt().coerceIn(y0 + 1, bmp.height)
         val crop = Bitmap.createBitmap(bmp, x0, y0, x1 - x0, y1 - y0)
-        val rgba = Mat(); Utils.bitmapToMat(crop, rgba); crop.recycle()
-        val rgb = Mat(); Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
-        val sw = 400   // = 0,5 de 800: mesma escala do Snap
-        val sh = (rgb.rows() * sw / rgb.cols().toDouble()).toInt().coerceAtLeast(1)
-        val small = Mat(); Imgproc.resize(rgb, small, Size(sw.toDouble(), sh.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
-        val hsv = Mat(); Imgproc.cvtColor(small, hsv, Imgproc.COLOR_RGB2HSV)
-        val m = Mat()
-        Core.inRange(hsv, Scalar(100.0, 30.0, 150.0), Scalar(135.0, 160.0, 255.0), m)
-        Imgproc.morphologyEx(m, m, Imgproc.MORPH_CLOSE, Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0)))
-        val cs = ArrayList<MatOfPoint>()
-        Imgproc.findContours(m.clone(), cs, Mat(), Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
-        val best = cs.maxByOrNull { Imgproc.contourArea(it) }
-        var out: Snap.Arrow? = null
-        if (best != null && Imgproc.contourArea(best) > minArea) {
+        val rgba = Mat()
+        val rgb = Mat()
+        val small = Mat()
+        val hsv = Mat()
+        val mask = Mat()
+        val kernel = Imgproc.getStructuringElement(Imgproc.MORPH_RECT, Size(5.0, 5.0))
+        val hierarchy = Mat()
+        val contours = ArrayList<MatOfPoint>()
+        try {
+            try { Utils.bitmapToMat(crop, rgba) } finally { crop.recycle() }
+            Imgproc.cvtColor(rgba, rgb, Imgproc.COLOR_RGBA2RGB)
+            val sw = 400   // = 0,5 de 800: mesma escala do Snap
+            val sh = (rgb.rows() * sw / rgb.cols().toDouble()).toInt().coerceAtLeast(1)
+            Imgproc.resize(rgb, small, Size(sw.toDouble(), sh.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+            Imgproc.cvtColor(small, hsv, Imgproc.COLOR_RGB2HSV)
+            Core.inRange(hsv, Scalar(100.0, 30.0, 150.0), Scalar(135.0, 160.0, 255.0), mask)
+            Imgproc.morphologyEx(mask, mask, Imgproc.MORPH_CLOSE, kernel)
+            Imgproc.findContours(mask, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
+
+            val best = contours.maxByOrNull { Imgproc.contourArea(it) }
+            if (best == null || Imgproc.contourArea(best) <= minArea) return null
             val bb = Imgproc.boundingRect(best)
             val ar = maxOf(bb.width, bb.height).toFloat() / minOf(bb.width, bb.height).coerceAtLeast(1)
-            if (ar >= minAspect) {
-                val mm = Mat(m, bb)
+            if (ar < minAspect) return null
+
+            val mm = Mat(mask, bb)
+            try {
                 // Proporção da TELA: a região cobre x de 0,35 a 0,85 e y de 0,15 a 0,92.
                 val cx = fx0 + ((bb.x + bb.width / 2f) / sw) * (fx1 - fx0)
                 val cy = fy0 + ((bb.y + bb.height / 2f) / sh) * (fy1 - fy0)
-                if (bb.height >= bb.width) {
+                return if (bb.height >= bb.width) {
                     val n = maxOf(1, bb.height / 4)
-                    val top = Core.countNonZero(mm.rowRange(0, n))
-                    val bot = Core.countNonZero(mm.rowRange(bb.height - n, bb.height))
-                    out = Snap.Arrow(0, if (bot > top) 1 else -1, cx, cy, (bb.height.toFloat() / sh) * (fy1 - fy0))
+                    val topRow = mm.rowRange(0, n)
+                    val bottomRow = mm.rowRange(bb.height - n, bb.height)
+                    try {
+                        val top = Core.countNonZero(topRow)
+                        val bot = Core.countNonZero(bottomRow)
+                        Snap.Arrow(0, if (bot > top) 1 else -1, cx, cy, (bb.height.toFloat() / sh) * (fy1 - fy0))
+                    } finally { topRow.release(); bottomRow.release() }
                 } else {
                     val n = maxOf(1, bb.width / 4)
-                    val left = Core.countNonZero(mm.colRange(0, n))
-                    val right = Core.countNonZero(mm.colRange(bb.width - n, bb.width))
-                    out = Snap.Arrow(if (right > left) 1 else -1, 0, cx, cy, (bb.width.toFloat() / sw) * (fx1 - fx0))
+                    val leftCols = mm.colRange(0, n)
+                    val rightCols = mm.colRange(bb.width - n, bb.width)
+                    try {
+                        val left = Core.countNonZero(leftCols)
+                        val right = Core.countNonZero(rightCols)
+                        Snap.Arrow(if (right > left) 1 else -1, 0, cx, cy, (bb.width.toFloat() / sw) * (fx1 - fx0))
+                    } finally { leftCols.release(); rightCols.release() }
                 }
-                mm.release()
-            }
+            } finally { mm.release() }
+        } finally {
+            contours.forEach { it.release() }
+            hierarchy.release(); kernel.release(); mask.release(); hsv.release(); small.release(); rgb.release(); rgba.release()
         }
-        rgba.release(); rgb.release(); small.release(); hsv.release(); m.release()
-        return out
     }
 
     /**
@@ -365,18 +404,52 @@ object Heur {
         return out
     }
 
-    /** PING PONG: faixa da tela com a barra (ampulheta) e a altura do quadrado branco do centro, em proporção da tela (medidas no print). */
-    const val PING_X0 = 0.54f
-    const val PING_X1 = 0.625f
-    const val PING_Y0 = 0.26f
-    const val PING_Y1 = 0.74f
-    const val PING_CENTER_Y = 0.50f
+    /** Pingue-pongue: coluna vertical da agulha e centro do alvo, calibrados pela captura de referência. */
+    const val PING_X0 = 0.535f
+    const val PING_X1 = 0.595f
+    const val PING_Y0 = 0.08f
+    const val PING_Y1 = 0.88f
+    const val PING_CENTER_X = 0.580f
+    // Centro da mira branca medido na captura de pingue-pongue (x≈419, y≈169 em 741×334).
+    const val PING_CENTER_Y = 0.505f
+
+    /** Leitor reutilizável: evita criar/copiar vários Mat do OpenCV a cada quadro do minigame. */
+    class PingProfileReader(firstFrame: Bitmap, private val bins: Int) {
+        private val x0 = (PING_X0 * firstFrame.width).toInt().coerceIn(0, firstFrame.width - 2)
+        private val y0 = (PING_Y0 * firstFrame.height).toInt().coerceIn(0, firstFrame.height - 2)
+        private val width = ((PING_X1 * firstFrame.width).toInt().coerceIn(x0 + 1, firstFrame.width) - x0)
+        private val height = ((PING_Y1 * firstFrame.height).toInt().coerceIn(y0 + 1, firstFrame.height) - y0)
+        private val pixels = IntArray(width * height)
+        private val bright = IntArray(bins)
+        private val totals = IntArray(bins)
+        private val profile = FloatArray(bins)
+
+        fun read(frame: Bitmap): FloatArray {
+            java.util.Arrays.fill(bright, 0)
+            java.util.Arrays.fill(totals, 0)
+            frame.getPixels(pixels, 0, width, x0, y0, width, height)
+            for (row in 0 until height) {
+                val bin = (row * bins / height).coerceAtMost(bins - 1)
+                val start = row * width
+                var count = 0
+                for (col in 0 until width) {
+                    val color = pixels[start + col]
+                    val luminance = (((color shr 16 and 0xff) * 77) + ((color shr 8 and 0xff) * 150) + ((color and 0xff) * 29)) shr 8
+                    if (luminance > 95) count++
+                }
+                bright[bin] += count
+                totals[bin] += width
+            }
+            for (i in 0 until bins) profile[i] = if (totals[i] == 0) 0f else bright[i].toFloat() / totals[i]
+            return profile
+        }
+    }
 
     /**
-     * Perfil da barra do PING PONG: para cada uma de `bins` faixas horizontais (de cima para baixo, cobrindo PING_Y0..PING_Y1),
-     * a fração de pixels brilhantes (prata/branco/lavanda) na largura da barra. Recorta antes de converter, então é barato.
+     * Perfil do PING PONG: para cada uma de `bins` linhas (cima para baixo, cobrindo PING_Y0..PING_Y1),
+     * a fração de pixels brilhantes na coluna da agulha. Recorta antes de converter para processar quadros rapidamente.
      */
-    fun pingProfile(bmp: Bitmap, bins: Int): FloatArray {
+    fun pingProfileVertical(bmp: Bitmap, bins: Int): FloatArray {
         val x0 = (PING_X0 * bmp.width).toInt().coerceIn(0, bmp.width - 2)
         val y0 = (PING_Y0 * bmp.height).toInt().coerceIn(0, bmp.height - 2)
         val x1 = (PING_X1 * bmp.width).toInt().coerceIn(x0 + 1, bmp.width)
@@ -384,7 +457,8 @@ object Heur {
         val crop = Bitmap.createBitmap(bmp, x0, y0, x1 - x0, y1 - y0)
         val rgba = Mat(); Utils.bitmapToMat(crop, rgba); crop.recycle()
         val gray = Mat(); Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
-        val m = Mat(); Imgproc.threshold(gray, m, 150.0, 1.0, Imgproc.THRESH_BINARY)
+        // A agulha da referência é azul/ciano; em escala de cinza fica abaixo do branco da interface.
+        val m = Mat(); Imgproc.threshold(gray, m, 95.0, 1.0, Imgproc.THRESH_BINARY)
         val rows = Mat(); Core.reduce(m, rows, 1, Core.REDUCE_AVG, CvType.CV_32F)
         val small = Mat(); Imgproc.resize(rows, small, Size(1.0, bins.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
         val out = FloatArray(bins)

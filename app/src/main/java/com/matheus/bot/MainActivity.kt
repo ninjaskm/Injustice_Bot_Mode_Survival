@@ -19,12 +19,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 
 class MainActivity : ComponentActivity() {
     private lateinit var info: TextView
     private var pauseBtn: Button? = null
+    private var overlayBtn: Button? = null
+    private var accessibilityBtn: Button? = null
 
     /** Texto do botão de pausa conforme o estado do bot (null = captura ainda não iniciada). */
     private fun refreshPauseBtn(p: Boolean? = BotService.instance?.paused) {
@@ -64,10 +67,11 @@ class MainActivity : ComponentActivity() {
         label("Bot Sobrevivente").textSize = 22f
         info = label("")
 
-        btn("1) Permitir sobreposição de tela") {
+        overlayBtn = btn("1) Permitir sobreposição de tela") {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         }
-        btn("2) Abrir acessibilidade") { openAccessibilityDetails() }
+        accessibilityBtn = btn("2) Abrir acessibilidade") { openAccessibilityDetails() }
+        refreshPermissionButtons()
         btn("3) Iniciar captura") {
             val mpm = getSystemService(MediaProjectionManager::class.java)
             projLauncher.launch(mpm.createScreenCaptureIntent())
@@ -83,54 +87,44 @@ class MainActivity : ComponentActivity() {
 
         label("Lutas até receber (0 = só se o time morrer)")
         val eFights = num(cfg.fightTarget)
-        label("Segundos até o poder 1 (0 = nunca)")
+        label("Segundos após usar o poder 1 ou 2 para liberar o poder 1 (0 = nunca)")
         val eP1 = num(cfg.power1AfterSec)
-        label("Antecipação do ping pong (ms, padrão 90)")
-        val ePingLead = num(cfg.pingLeadMs)
-        label("Ping pong automático: ajuste fino (ms, pode ser negativo)")
-        val ePingTrim = num(cfg.pingTrimMs, signed = true)
-        label("Arrastos por rodada (padrão 8)")
+        label("Arrastos por rodada (padrão 6; executados em grupos de 6)")
         val eSwipes = num(cfg.comboSwipes)
-        label("Arrastos por lote (1 = um por vez, como antes; máx. 4; padrão 3)")
-        val eBatch = num(cfg.comboBatch)
-        label("Pausa entre arrastos (ms, padrão 0)")
-        val eGap = num(cfg.comboGapMs)
+        label("Ritmo do combo: arrastos de 100 ms, cerca de 200 ms entre inícios; pausa monitorada de 500 ms após 6")
         label("Brilho da ult (%, padrão 55)")
         val ePow = num(cfg.powerPct)
         label("Tamanho da captura (% da tela, 30 a 100; vale ao iniciar a captura)")
         val eCap = num(cfg.captureScalePct)
-        label("Personagem pela arte (0 = só texto, 1 = arte ajuda quando o texto falha, 2 = também rejeita versão errada; padrão 2)")
+        label("Reconhecimento de personagens (0 = só OCR; 1/2 = arte primeiro, validação rápida do nome; padrão 2)")
         val eArtMode = num(cfg.artMode)
-        label("Arte: aceitar a partir de (%, padrão 60)")
+        label("Arte: aceitar a partir de (%, padrão 50)")
         val eArtAccept = num(cfg.artAccept)
-        label("Arte: rejeitar abaixo de (%, padrão 30)")
-        val eArtVeto = num(cfg.artVeto)
-        label("Montagem de times: segundos arrastando para um lado antes de inverter (3 a 120; padrão 15)")
+        label("Montagem de times: segundos arrastando para um lado antes de inverter (3 a 120; padrão 17)")
         val ePhase = num(cfg.phaseSec)
-        val cBlock = CheckBox(this).apply { text = "Bloqueio (2 dedos)"; isChecked = cfg.block }
-        val cUlt = CheckBox(this).apply { text = "Usar poder 3 (ult)"; isChecked = cfg.ult }
+        label("Equipamentos: segundos arrastando para um lado antes de inverter (3 a 120; padrão 25)")
+        val eEquipmentPhase = num(cfg.equipmentPhaseSec)
+        label("Poder 2 primeiro; ult 3 só com X no poder 2; poder 1 segue o tempo apenas sem X")
+        val cPower1 = CheckBox(this).apply { text = "Usar poder 1"; isChecked = cfg.usePower1 }
+        val cPower2 = CheckBox(this).apply { text = "Usar poder 2"; isChecked = cfg.usePower2 }
+        val cPower3 = CheckBox(this).apply { text = "Usar poder 3 (ult)"; isChecked = cfg.usePower3 }
         val cBar = CheckBox(this).apply { text = "Minigame da barra (desligue se atrapalhar o combo)"; isChecked = cfg.barGame }
-        val cPingAuto = CheckBox(this).apply { text = "Ping pong: antecipação automática (atraso do toque medido)"; isChecked = cfg.pingAuto }
         val cRecord = CheckBox(this).apply { text = "Coletar quadros do combate (debug/dataset)"; isChecked = cfg.record }
-        col.addView(cBlock); col.addView(cUlt); col.addView(cBar); col.addView(cPingAuto); col.addView(cRecord)
+        col.addView(cPower1); col.addView(cPower2); col.addView(cPower3); col.addView(cBar); col.addView(cRecord)
         btn("Salvar configurações") {
             cfg.fightTarget = eFights.text.toString().toIntOrNull() ?: 0
             cfg.power1AfterSec = eP1.text.toString().toIntOrNull() ?: 0
-            cfg.pingLeadMs = ePingLead.text.toString().toIntOrNull() ?: 90
-            cfg.pingTrimMs = ePingTrim.text.toString().toIntOrNull() ?: 0
-            cfg.comboSwipes = eSwipes.text.toString().toIntOrNull() ?: 8
-            cfg.comboBatch = (eBatch.text.toString().toIntOrNull() ?: 3).coerceIn(1, 4)
-            cfg.comboGapMs = eGap.text.toString().toIntOrNull() ?: 0
+            cfg.comboSwipes = eSwipes.text.toString().toIntOrNull() ?: 6
             cfg.powerPct = ePow.text.toString().toIntOrNull() ?: 55
             cfg.captureScalePct = (eCap.text.toString().toIntOrNull() ?: 100).coerceIn(30, 100)
             cfg.artMode = (eArtMode.text.toString().toIntOrNull() ?: 2).coerceIn(0, 2)
-            cfg.artAccept = (eArtAccept.text.toString().toIntOrNull() ?: 60).coerceIn(10, 99)
-            cfg.artVeto = (eArtVeto.text.toString().toIntOrNull() ?: 30).coerceIn(0, 90)
-            cfg.phaseSec = (ePhase.text.toString().toIntOrNull() ?: 15).coerceIn(3, 120)
-            cfg.block = cBlock.isChecked
-            cfg.ult = cUlt.isChecked
+            cfg.artAccept = (eArtAccept.text.toString().toIntOrNull() ?: 50).coerceIn(10, 99)
+            cfg.phaseSec = (ePhase.text.toString().toIntOrNull() ?: 17).coerceIn(3, 120)
+            cfg.equipmentPhaseSec = (eEquipmentPhase.text.toString().toIntOrNull() ?: 25).coerceIn(3, 120)
+            cfg.usePower1 = cPower1.isChecked
+            cfg.usePower2 = cPower2.isChecked
+            cfg.usePower3 = cPower3.isChecked
             cfg.barGame = cBar.isChecked
-            cfg.pingAuto = cPingAuto.isChecked
             cfg.record = cRecord.isChecked
             Toast.makeText(this, "Salvo", Toast.LENGTH_SHORT).show()
         }
@@ -219,13 +213,15 @@ class MainActivity : ComponentActivity() {
         BotService.pauseListener = { p -> refreshPauseBtn(p) }
         refreshPauseBtn()
         autoEnableAccessibility()
+        refreshPermissionButtons()
         refreshInfo()
         info.postDelayed({
             // O serviço ainda não conectou após ~1,5 s: tenta de novo, agora forçando o religamento (tira e põe de volta na lista).
             if (BotAccessibilityService.instance == null) autoEnableAccessibility(force = true)
+            refreshPermissionButtons()
             refreshInfo()
         }, 1500)
-        info.postDelayed({ refreshInfo() }, 3000)
+        info.postDelayed({ refreshPermissionButtons(); refreshInfo() }, 3000)
     }
 
     /**
@@ -241,7 +237,7 @@ class MainActivity : ComponentActivity() {
     private fun autoEnableAccessibility(force: Boolean = false) {
         if (BotAccessibilityService.instance != null) { autoMsg = ""; return }
         if (!hasSecureSettingsPermission()) {
-            autoMsg = "Sem a permissão WRITE_SECURE_SETTINGS: rode conceder_permissao_uma_vez.bat (celular por USB) e abra o app de novo."
+            autoMsg = ""
             return
         }
         try {
@@ -294,7 +290,12 @@ class MainActivity : ComponentActivity() {
         val acc = BotAccessibilityService.instance != null
         info.text = "Sobreposição: " + (if (Settings.canDrawOverlays(this)) "OK" else "FALTA") +
             "\nAcessibilidade: " + (if (acc) "OK" else "FALTA") +
-            "\nPermissão p/ ligar sozinho: " + (if (hasSecureSettingsPermission()) "OK" else "FALTA") +
             (if (!acc && autoMsg.isNotEmpty()) "\n$autoMsg" else "")
+    }
+
+    /** Mostra cada atalho de permissão somente enquanto ela ainda precisa ser habilitada nas Configurações. */
+    private fun refreshPermissionButtons() {
+        overlayBtn?.visibility = if (Settings.canDrawOverlays(this)) View.GONE else View.VISIBLE
+        accessibilityBtn?.visibility = if (isAccessibilityServiceEnabled()) View.GONE else View.VISIBLE
     }
 }

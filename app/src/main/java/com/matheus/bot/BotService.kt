@@ -18,6 +18,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.IntentCompat
@@ -38,6 +39,11 @@ class BotService : Service() {
     private var brain: Brain? = null
     private var panel: View? = null
     private var statusView: TextView? = null
+    private var debugOverlay: View? = null
+    private var debugCurrentView: TextView? = null
+    private var debugExpectedView: TextView? = null
+    private var debugAttemptView: TextView? = null
+    private var debugUpdater: Runnable? = null
 
     companion object {
         const val ACTION_TOGGLE = "com.matheus.bot.TOGGLE_PAUSE"
@@ -112,15 +118,25 @@ class BotService : Service() {
 
         val code = intent.getIntExtra("code", 0)
         val data = IntentCompat.getParcelableExtra(intent, "data", Intent::class.java)
-            ?: return START_NOT_STICKY
+        if (data == null) {
+            android.util.Log.e("BotService", "Permissão de captura sem os dados da projeção")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val mp = getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
         mp.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() { main.post { shutdown() } }
         }, main)
         projection = mp
 
-        OpenCVLoader.initLocal()
+        if (!OpenCVLoader.initLocal()) {
+            android.util.Log.e("BotService", "Falha ao inicializar OpenCV; encerrando o serviço")
+            shutdown()
+            return START_NOT_STICKY
+        }
         CardArt.init(this)   // referências de arte das cartas (assets/cartas); se falhar, o bot segue só com o OCR
+        EquipmentArt.init(this) // referências de arte dos equipamentos; usadas só quando a confirmação por OCR falha
         wm = getSystemService(WindowManager::class.java)
         val b = wm.maximumWindowMetrics.bounds
         // O jogo é horizontal: captura sempre em paisagem (ex.: 2400x1080).
@@ -140,7 +156,10 @@ class BotService : Service() {
             main.post { statusView?.text = msg }
         }
         // O painel aparece na captura e cobre o quadrado 1 do time; durante a montagem de times o Brain o esconde.
-        brain?.showUi = { vis -> main.post { panel?.visibility = if (vis) View.VISIBLE else View.INVISIBLE } }
+        brain?.showUi = { vis -> main.post {
+            panel?.visibility = if (vis) View.VISIBLE else View.INVISIBLE
+            debugOverlay?.visibility = if (vis) View.VISIBLE else View.INVISIBLE
+        } }
         showPanel()
         return START_NOT_STICKY
     }
@@ -158,7 +177,7 @@ class BotService : Service() {
         box.addView(st)
         // Um botão só: começa pausado (▶ Play); apertar roda; apertar de novo pausa; e assim por diante.
         // O texto acompanha o estado real do Brain (ele também pausa sozinho, ex.: time morto).
-        val playBtn = miniButton(this, "▶ Play") { toggle() }
+        val playBtn = panelButton("▶ Play") { toggle() }
         // O texto do painel, a notificação e o botão da tela principal acompanham o estado real do Brain
         // (ele também pausa sozinho, ex.: time morto).
         brain?.onPausedChange = { p ->
@@ -169,7 +188,7 @@ class BotService : Service() {
             }
         }
         box.addView(playBtn)
-        box.addView(miniButton(this, "■ Sair") { shutdown() })
+        box.addView(panelButton("■ Sair") { shutdown() })
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -178,17 +197,93 @@ class BotService : Service() {
         ).apply { gravity = Gravity.TOP or Gravity.START }
         wm.addView(box, lp)
         panel = box
+        showDebugTab()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    /** Aba de diagnóstico independente, presa à direita para abrir/fechar sem esconder os controles do bot. */
+    private fun showDebugTab() {
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setBackgroundColor(0xCC111111.toInt())
+            visibility = View.GONE
+        }
+        fun row(initial: String) = TextView(this).apply {
+            text = initial
+            setTextColor(Color.WHITE)
+            textSize = 9f
+            maxWidth = dp(155)
+            setPadding(0, dp(2), 0, dp(2))
+        }.also { details.addView(it) }
+        debugCurrentView = row("Tela atual: aguardando")
+        debugExpectedView = row("Esperando: —")
+        debugAttemptView = row("Tentando: —")
+
+        lateinit var toggle: Button
+        toggle = panelButton("DBG") {
+            val open = details.visibility != View.VISIBLE
+            details.visibility = if (open) View.VISIBLE else View.GONE
+            toggle.text = if (open) "FECHAR" else "DBG"
+        }.apply {
+            textSize = 9f
+            setPadding(dp(5), dp(2), dp(5), dp(2))
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            addView(details, LinearLayout.LayoutParams(dp(160), LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(toggle)
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.RIGHT
+            x = dp(6)
+            y = dp(6)
+        }
+        wm.addView(root, lp)
+        debugOverlay = root
+        debugUpdater = object : Runnable {
+            override fun run() {
+                val snapshot = brain?.debugSnapshot
+                if (snapshot != null) {
+                    debugCurrentView?.text = "Tela atual: ${snapshot.currentScreen}"
+                    debugExpectedView?.text = "Esperando: ${snapshot.expectedScreen}"
+                    debugAttemptView?.text = "Tentando: ${snapshot.attempt}"
+                }
+                if (debugOverlay != null) main.postDelayed(this, 400)
+            }
+        }.also { main.post(it) }
+    }
+
+    private fun panelButton(text: String, onClick: () -> Unit): Button = Button(this).apply {
+        this.text = text
+        textSize = 11f
+        isAllCaps = false
+        minHeight = 0; minimumHeight = 0; minWidth = 0; minimumWidth = 0
+        setPadding(16, 6, 16, 6)
+        setOnClickListener { onClick() }
     }
 
     private fun shutdown() {
         brain?.stop(); brain = null
+        debugUpdater?.let(main::removeCallbacks)
+        debugUpdater = null
         if (::wm.isInitialized) panel?.let { runCatching { wm.removeView(it) } }
+        if (::wm.isInitialized) debugOverlay?.let { runCatching { wm.removeView(it) } }
         panel = null
+        debugOverlay = null
         BotAccessibilityService.gestureScale = 1f
         capture?.release(); capture = null
         val p = projection
         projection = null
         p?.stop()
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 

@@ -6,58 +6,79 @@ import android.content.Context
 class BotConfig(ctx: Context) {
     private val p = ctx.getSharedPreferences("bot", Context.MODE_PRIVATE)
 
+    init {
+        // Atualiza instalações que ainda estavam nos padrões antigos (8 arrastos em lotes de 3), sem sobrescrever
+        // valores personalizados diferentes desses padrões.
+        if (!p.getBoolean("comboPattern2x2x2Applied", false)) {
+            val edit = p.edit()
+            if (p.getInt("comboSwipes", 8) == 8) edit.putInt("comboSwipes", 6)
+            if (p.getInt("comboBatch", 3) == 3) edit.putInt("comboBatch", 2)
+            edit.putBoolean("comboPattern2x2x2Applied", true).apply()
+        }
+        // O usuário pediu seis arrastos por rodada; atualiza instalações que mantiveram o antigo valor 4,
+        // sem substituir outros números personalizados.
+        if (!p.getBoolean("comboSwipes6DefaultApplied", false)) {
+            val edit = p.edit()
+            if (p.getInt("comboSwipes", 6) == 4) edit.putInt("comboSwipes", 6)
+            edit.putBoolean("comboSwipes6DefaultApplied", true).apply()
+        }
+        // Atualiza o padrão de busca para 17 s também em instalações existentes, sem alterar tempos personalizados.
+        if (!p.getBoolean("phaseSec17DefaultApplied", false)) {
+            val edit = p.edit()
+            if (p.getInt("phaseSec", 15) == 15) edit.putInt("phaseSec", 17)
+            edit.putBoolean("phaseSec17DefaultApplied", true).apply()
+        }
+        // A antecipação antiga foi aprendida para movimento horizontal; descarta só esse valor ao mudar para rastreio vertical.
+        if (!p.getBoolean("pingVerticalTimingApplied", false)) {
+            p.edit().putInt("pingLearnedLeadMs", -1).putBoolean("pingVerticalTimingApplied", true).apply()
+        }
+        // Reduz o padrão de aceitação da arte para 50% nas instalações existentes, preservando outros valores personalizados.
+        if (!p.getBoolean("artAccept50DefaultApplied", false)) {
+            val edit = p.edit()
+            if (p.getInt("artAccept", 60) == 60) edit.putInt("artAccept", 50)
+            edit.putBoolean("artAccept50DefaultApplied", true).apply()
+        }
+    }
+
     /** Depois de N lutas, vai em "Parar e receber". 0 = só para quando o time morrer. */
     var fightTarget: Int
         get() = p.getInt("fightTarget", 0)
         set(v) = p.edit().putInt("fightTarget", v).apply()
 
-    /** Bloqueio com 2 dedos. Pronto, mas desligado por padrão. */
-    var block: Boolean
-        get() = p.getBoolean("block", false)
-        set(v) = p.edit().putBoolean("block", v).apply()
+    /** Poderes habilitados. O poder 3 preserva a preferência antiga `ult` em instalações existentes. */
+    var usePower1: Boolean
+        get() = p.getBoolean("usePower1", true)
+        set(v) = p.edit().putBoolean("usePower1", v).apply()
 
-    /** Poder 3 (ult). Desligado por padrão. */
-    var ult: Boolean
-        get() = p.getBoolean("ult", false)
-        set(v) = p.edit().putBoolean("ult", v).apply()
+    var usePower2: Boolean
+        get() = p.getBoolean("usePower2", true)
+        set(v) = p.edit().putBoolean("usePower2", v).apply()
+
+    var usePower3: Boolean
+        get() = p.getBoolean("usePower3", p.getBoolean("ult", true))
+        set(v) = p.edit().putBoolean("usePower3", v).apply()
 
     /** Usa o poder 1 se ficar N segundos sem o poder 2. 0 = nunca. */
     var power1AfterSec: Int
         get() = p.getInt("power1AfterSec", 0)
         set(v) = p.edit().putInt("power1AfterSec", v).apply()
 
-    /**
-     * PING PONG, modo manual: antecipação TOTAL (ms) entre o bot decidir tocar e o toque valer (cobre a captura e o atraso do toque).
-     * Quando o carimbo do quadro é confiável, o bot desconta a idade medida do quadro e usa só o resto como atraso do toque.
-     */
-    var pingLeadMs: Int
-        get() = p.getInt("pingLeadMs", 90)
-        set(v) = p.edit().putInt("pingLeadMs", v).apply()
-
-    /** PING PONG, modo automático: ajuste fino (ms, pode ser negativo) somado ao atraso do toque medido. */
-    var pingTrimMs: Int
-        get() = p.getInt("pingTrimMs", 0)
-        set(v) = p.edit().putInt("pingTrimMs", v).apply()
-
-    /**
-     * PING PONG: usa o atraso do toque medido (mediana de `gesture_overhead`) em vez de `pingLeadMs`. Desligado por padrão até você
-     * conferir em debug/pingpong_acertos.txt que a previsão acerta (o atraso medido inclui a espera depois do toque e pode passar do real).
-     */
-    var pingAuto: Boolean
-        get() = p.getBoolean("pingAuto", false)
-        set(v) = p.edit().putBoolean("pingAuto", v).apply()
+    /** Antecipação aprendida pelo ping pong. -1 significa que ainda não houve um acerto medido. */
+    internal var pingLearnedLeadMs: Int
+        get() = p.getInt("pingLearnedLeadMs", -1)
+        set(v) = p.edit().putInt("pingLearnedLeadMs", v).apply()
 
     /** Quantos arrastos seguidos por rodada do combo (spam). */
     var comboSwipes: Int
-        get() = p.getInt("comboSwipes", 8)
+        get() = p.getInt("comboSwipes", 6)
         set(v) = p.edit().putInt("comboSwipes", v).apply()
 
     /** Arrastos enviados juntos num único gesto (1 = um por vez, como antes; máximo 4). Menos ida e volta ao sistema, mas o combo só pode ser interrompido entre lotes. */
     var comboBatch: Int
-        get() = p.getInt("comboBatch", 3)
+        get() = p.getInt("comboBatch", 2)
         set(v) = p.edit().putInt("comboBatch", v).apply()
 
-    /** Pausa (ms) entre arrastos do combo. 0 = o mais rápido possível. */
+    /** Pausa configurada entre arrastos do combo. 0 = pausa automática calculada no Brain. */
     var comboGapMs: Int
         get() = p.getInt("comboGapMs", 0)
         set(v) = p.edit().putInt("comboGapMs", v).apply()
@@ -82,18 +103,14 @@ class BotConfig(ctx: Context) {
         get() = p.getInt("captureScalePct", 100)
         set(v) = p.edit().putInt("captureScalePct", v).apply()
 
-    /**
-     * Reconhecer o personagem pela ARTE da carta na montagem de times (CardArt):
-     * 0 = desligado (só OCR, como antes); 1 = a arte só AJUDA quando o OCR não achou a carta; 2 = também REJEITA a carta que o OCR achou
-     * se a arte for claramente de outra versão (valem as duas primeiras rodadas de busca; a 3ª volta só com o OCR).
-     */
+    /** Reconhecimento de personagem: 0 = só OCR; 1/2 = arte primeiro, com validação rápida do nome por OCR. */
     var artMode: Int
         get() = p.getInt("artMode", 2)
         set(v) = p.edit().putInt("artMode", v).apply()
 
     /** Pontuação mínima da arte (%) para ACEITAR uma carta que o OCR não leu. Ajuste olhando debug/arte_scores.txt. */
     var artAccept: Int
-        get() = p.getInt("artAccept", 60)
+        get() = p.getInt("artAccept", 50)
         set(v) = p.edit().putInt("artAccept", v).apply()
 
     /** Pontuação (%) abaixo da qual a arte REJEITA a carta que o OCR achou (modo 2). */
@@ -102,10 +119,15 @@ class BotConfig(ctx: Context) {
         set(v) = p.edit().putInt("artVeto", v).apply()
 
     /**
-     * Montagem de times: segundos arrastando a lista para UM lado antes de parar, analisar e inverter a direção (esquerda -> direita -> esquerda).
+     * Montagem de times: segundos arrastando a lista para UM lado antes de parar, analisar e inverter a direção.
      * A rodada também acaba antes se a lista parar de andar (chegou ao fim). Era 50 s fixos.
      */
     var phaseSec: Int
-        get() = p.getInt("phaseSec", 15)
+        get() = p.getInt("phaseSec", 17)
         set(v) = p.edit().putInt("phaseSec", v).apply()
+
+    /** Equipamentos: segundos arrastando para um lado antes de inverter a busca ping-pong. */
+    var equipmentPhaseSec: Int
+        get() = p.getInt("equipmentPhaseSec", 25)
+        set(v) = p.edit().putInt("equipmentPhaseSec", v).apply()
 }
