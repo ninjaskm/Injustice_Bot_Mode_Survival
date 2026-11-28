@@ -16,7 +16,6 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.ceil
 import kotlin.random.Random
 
 /** Tipos de tela de menu e autorização de roleta. Regras puras de minigame ficam em CombatDecision. */
@@ -926,46 +925,59 @@ class Brain(
     }
 
     /**
-     * Combo em spam. Entre os arrastos confere (barato) se o poder 2 carregou e, se sim, usa na hora:
-     * antes o bot só olhava o poder depois de uma fila inteira de arrastos.
+     * Combo em trios: dispara cada arrasto por gesto, espera cerca de 250 ms entre eles e pausa 500 ms após o trio.
+     * Cada intervalo consulta poderes e minigames; qualquer poder elegível interrompe o ritmo e passa pela política atual.
      */
     private suspend fun combo(g: BotAccessibilityService, w: Int, h: Int) {
         trying("Executando combo")
         val th = cfg.powerPct / 100.0
-        val total = cfg.comboSwipes
+        val total = cfg.comboSwipes.coerceAtLeast(1)
         var done = 0
+        var inCycle = 0
         while (!paused && done < total) {
+            val strokeStartedAt = powerTimerNow()
             val y = h * (0.38f + Random.nextFloat() * 0.27f)
             val x1 = w * (0.56f + Random.nextFloat() * 0.08f)
             val x2 = x1 + w * (0.14f + Random.nextFloat() * 0.06f) // máx ≈ 0,84: longe dos botões do Android
             val duration = 40L + Random.nextInt(20)
-            val gapMs = if (cfg.comboGapMs > 0) {
-                ceil(cfg.comboGapMs * 1.3).toLong().coerceAtLeast(cfg.comboGapMs + 1L)
-            } else {
-                ceil(duration * 0.30).toLong().coerceAtLeast(2L)
-            }
             // Um arrasto por gesto permite interromper o combo assim que o poder ficar pronto.
             g.swipe(x1, y, x2, y, duration)
-            delay(gapMs)
             done++
-            // O vigia lê em paralelo; um resultado com mais de 50 ms é reavaliado na captura mais recente.
-            if (!evBusy.get() && now() - lastEvCheck >= evGap()) cap.latest()?.let { scanEvent(it) }
-            if (eventReady() || barReady()) return
-            // Mantém o microintervalo de 30 ms a cada dois arrastos e confere os poderes após cada um.
-            if (done % 2 == 0 && done < total) delay(30L)
-            val c = freshPower(th, maxAgeMs = 50L)
-            if (c != null && useReadyPower(c, g, w, h)) return
+            inCycle++
+            if (comboInterrupt(g, w, h, th)) return
+
+            if (inCycle == 3 || done == total) {
+                // Pausa de 500 ms com checagem contínua: poder carregado ou minigame interrompe imediatamente.
+                inCycle = 0
+                if (waitComboPeriod(500L, g, w, h, th)) return
+            } else {
+                // Mantém cerca de 250 ms entre o início de cada arrasto do trio.
+                val until = strokeStartedAt + 250L
+                val remaining = (until - powerTimerNow()).coerceAtLeast(0L)
+                if (remaining > 0 && waitComboPeriod(remaining, g, w, h, th)) return
+            }
         }
         if (cfg.block && !paused) g.block(w, h, 350)
-        // Pausa entre combos, não um atraso cego: poder ou minigame pronto interrompe o intervalo.
-        val nextComboAt = now() + 450L
-        while (!paused && now() < nextComboAt) {
-            if (eventReady() || barReady()) return
-            val c = freshPower(th)
-            if (c != null && useReadyPower(c, g, w, h)) return
-            val remaining = nextComboAt - now()
-            if (remaining > 0) delay(minOf(20L, remaining))
+    }
+
+    /** Interrompe o ritmo para atender minigame ou poder elegível pelas regras atuais. */
+    private suspend fun comboInterrupt(g: BotAccessibilityService, w: Int, h: Int, th: Double): Boolean {
+        if (!evBusy.get() && now() - lastEvCheck >= evGap()) cap.latest()?.let { scanEvent(it) }
+        if (eventReady() || barReady()) return true
+        val power = freshPower(th, maxAgeMs = 50L)
+        return power != null && useReadyPower(power, g, w, h)
+    }
+
+    /** Aguarda o intervalo em fatias curtas, mantendo ativa a interrupção por ult e minigame. */
+    private suspend fun waitComboPeriod(ms: Long, g: BotAccessibilityService, w: Int, h: Int, th: Double): Boolean {
+        val until = powerTimerNow() + ms
+        while (!paused) {
+            if (comboInterrupt(g, w, h, th)) return true
+            val remaining = until - powerTimerNow()
+            if (remaining <= 0L) return false
+            delay(minOf(20L, remaining))
         }
+        return true
     }
 
     /** A forma da barra já foi confirmada pelo vigia e ainda está fresca? */
@@ -996,7 +1008,7 @@ class Brain(
 
     /**
      * Vigia: enquanto o bot está em combate, lê CADA quadro novo (sem esperar o combo) só com recortes pequenos:
-     *  - poderes (Heur.power) -> `perceived`, que o combo consulta entre os lotes de arrasto;
+     *  - poderes (Heur.power) -> `perceived`, que o combo consulta entre arrastos e durante as pausas;
      *  - texto do evento (OCR em segundo plano, via scanEvent) -> evScreen;
      *  - forma da barra de encher (só na janela depois de um poder) -> barConfirmed;
      *  - coleta de quadros, se `record` estiver ligado.

@@ -85,12 +85,9 @@ class MainActivity : ComponentActivity() {
         val eFights = num(cfg.fightTarget)
         label("Segundos após o poder 2 para liberar o poder 1 (0 = nunca; reinicia a cada luta)")
         val eP1 = num(cfg.power1AfterSec)
-        label("Arrastos por rodada (padrão 6)")
+        label("Arrastos por rodada (padrão 6; executados em grupos de 3)")
         val eSwipes = num(cfg.comboSwipes)
-        label("Arrastos por lote (1 = um por vez; máx. 4; padrão 2)")
-        val eBatch = num(cfg.comboBatch)
-        label("Pausa entre arrastos (ms; 0 = automática, +30%)")
-        val eGap = num(cfg.comboGapMs)
+        label("Ritmo do combo: 3 arrastos, cerca de 250 ms entre inícios; pausa monitorada de 500 ms")
         label("Brilho da ult (%, padrão 55)")
         val ePow = num(cfg.powerPct)
         label("Tamanho da captura (% da tela, 30 a 100; vale ao iniciar a captura)")
@@ -117,8 +114,6 @@ class MainActivity : ComponentActivity() {
             cfg.fightTarget = eFights.text.toString().toIntOrNull() ?: 0
             cfg.power1AfterSec = eP1.text.toString().toIntOrNull() ?: 0
             cfg.comboSwipes = eSwipes.text.toString().toIntOrNull() ?: 6
-            cfg.comboBatch = (eBatch.text.toString().toIntOrNull() ?: 2).coerceIn(1, 4)
-            cfg.comboGapMs = eGap.text.toString().toIntOrNull() ?: 0
             cfg.powerPct = ePow.text.toString().toIntOrNull() ?: 55
             cfg.captureScalePct = (eCap.text.toString().toIntOrNull() ?: 100).coerceIn(30, 100)
             cfg.artMode = (eArtMode.text.toString().toIntOrNull() ?: 2).coerceIn(0, 2)
