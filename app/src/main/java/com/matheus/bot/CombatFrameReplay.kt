@@ -13,7 +13,7 @@ internal data class RecordedCombatFrame(
     val allowGenericBar: Boolean,
     val powerSettings: PowerSettings,
     val powerPct: Int,
-    val lastPower2At: Long,
+    val lastPowerAt: Long,
     val power: PowerObservation?,
 ) {
     fun eventScreen(): Screen = Screen(
@@ -62,7 +62,9 @@ internal object CombatFrameReplay {
                 power1AfterSec = integerField("poder1_apos_s").find(json)?.groupValues?.get(1)?.toIntOrNull() ?: 0,
             ),
             powerPct = integerField("power_pct").find(json)?.groupValues?.get(1)?.toIntOrNull() ?: 55,
-            lastPower2At = integerField("ultimo_poder2_ms").find(json)?.groupValues?.get(1)?.toLongOrNull() ?: 0L,
+            lastPowerAt = integerField("ultimo_poder_ms").find(json)?.groupValues?.get(1)?.toLongOrNull()
+                ?: integerField("ultimo_poder2_ms").find(json)?.groupValues?.get(1)?.toLongOrNull()
+                ?: 0L,
             power = power,
         )
     }.getOrNull()
@@ -71,12 +73,12 @@ internal object CombatFrameReplay {
         frame: RecordedCombatFrame,
         settings: PowerSettings = frame.powerSettings,
         now: Long = frame.timerNow,
-        lastPower2At: Long = frame.lastPower2At,
+        lastPowerAt: Long = frame.lastPowerAt,
         allowGenericBar: Boolean = frame.allowGenericBar,
     ): CombatReplayDecision = CombatReplayDecision(
         minigame = CombatDecision.minigame(frame.eventScreen(), allowGenericBar),
         powerCandidates = frame.power?.let {
-            CombatDecision.powerCandidates(it, settings, now, lastPower2At)
+            CombatDecision.powerCandidates(it, settings, now, lastPowerAt)
         }.orEmpty(),
     )
 

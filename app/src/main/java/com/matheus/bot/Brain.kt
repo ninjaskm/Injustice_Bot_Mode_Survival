@@ -55,8 +55,9 @@ class Brain(
     private var lastCenterTap = 0L
     private val powerPolicy = PowerPolicy(cfg)
     /** Só uma confirmação pendente por vez; o reconhecimento do consumo roda junto com o vigia. */
-    private val confirmingPower2Use = AtomicBoolean(false)
-    private val pendingPower2TapAt = AtomicLong(0L)
+    private val confirmingTimedPowerUse = AtomicBoolean(false)
+    private val pendingPowerTapAt = AtomicLong(0L)
+    @Volatile private var pendingPowerSlot: PowerSlot? = null
     private var lastInfo = 0L
     @Volatile private var lastEvCheck = 0L
     private var tossDebug = 0
@@ -748,7 +749,7 @@ class Brain(
             evScreen = null
             val kind = miniOf(ev)
             if (kind != null) {
-                confirmPower2Use(pendingPower2TapAt.get())
+                confirmTimedPowerUse(pendingPowerTapAt.get())
                 miniNow = kind.name
                 trying("Executando minigame ${kind.name.lowercase()}")
                 watcherHold = true
@@ -789,7 +790,7 @@ class Brain(
         // A deteccao da forma agora roda no vigia (watchBar), em paralelo; aqui so se consome a barra ja confirmada.
         val bc = barConfirmed
         if (bc != null && cfg.barGame && now() - barConfirmedAt < 800 && now() >= evBlockUntil) {
-            confirmPower2Use(pendingPower2TapAt.get())
+            confirmTimedPowerUse(pendingPowerTapAt.get())
             barConfirmed = null
             if (barDebug < 3) { saveDebug(bmp, "barra_ok"); barDebug++ }
             say("Minigame: barra")
@@ -804,7 +805,7 @@ class Brain(
         val p3 = snap.slotPink(3); val p2 = snap.slotPink(2); val p1 = snap.slotPink(1)
         val pinkTh = 0.04
         if (now() - lastInfo > 1000) {
-            say("Combate | lutas: $fights | especial há ${(powerTimerNow() - powerPolicy.lastPower2At).coerceAtLeast(0L) / 1000}s")
+            say("Combate | lutas: $fights | especial há ${(powerTimerNow() - powerPolicy.lastPowerAt).coerceAtLeast(0L) / 1000}s")
             lastInfo = now()
         }
         val x3 = snap.slotBlocked(3); val x2 = snap.slotBlocked(2); val x1 = snap.slotBlocked(1)   // X vermelho = poder indisponível
@@ -828,22 +829,34 @@ class Brain(
         evScreen = null
         evAt = 0L
         lastEvCheck = 0L
-        val gestureSent = g.tap(w * slot.xFraction, h * 0.905f)
-        val tapFinishedAt = now()
         evAfter = now()
-        evScreen = null
-        evAt = 0L
-        lastEvCheck = 0L
-        if (gestureSent && slot == PowerSlot.SECOND && confirmingPower2Use.compareAndSet(false, true)) {
-            pendingPower2TapAt.set(tapFinishedAt)
+        var gestureSent = false
+        var confirmationAfterMs = 0L
+        var lastTapAt = 0L
+        // Reenvia o toque até três vezes. Depois de cada toque, dá tempo para o vigia confirmar consumo/minigame;
+        // se confirmar, interrompe a sequência para não continuar tocando na tela do minigame.
+        for (attempt in 0 until 3) {
+            val sent = g.tap(w * slot.xFraction, h * 0.905f)
+            lastTapAt = now()
+            if (sent) {
+                gestureSent = true
+                if (confirmationAfterMs == 0L) confirmationAfterMs = lastTapAt
+            }
+            if (attempt < 2 && sent && confirmPowerConsumed(slot, lastTapAt, timeoutMs = 120L)) break
+            if (attempt < 2) delay(25L)
+        }
+        val resetsTimer = slot == PowerSlot.FIRST || slot == PowerSlot.SECOND
+        if (gestureSent && resetsTimer && confirmingTimedPowerUse.compareAndSet(false, true)) {
+            pendingPowerSlot = slot
+            pendingPowerTapAt.set(confirmationAfterMs)
             scope.launch {
                 try {
-                    if (confirmPowerConsumed(slot, tapFinishedAt)) {
-                        confirmPower2Use(tapFinishedAt)
+                    if (confirmPowerConsumed(slot, confirmationAfterMs)) {
+                        confirmTimedPowerUse(confirmationAfterMs)
                     }
                 } finally {
-                    pendingPower2TapAt.compareAndSet(tapFinishedAt, 0L)
-                    confirmingPower2Use.set(false)
+                    if (pendingPowerTapAt.compareAndSet(confirmationAfterMs, 0L)) pendingPowerSlot = null
+                    confirmingTimedPowerUse.set(false)
                 }
             }
         }
@@ -851,8 +864,8 @@ class Brain(
     }
 
     /** Confirma que o jogo consumiu o poder 2, em vez de zerar o timer só porque o toque foi despachado pelo Android. */
-    private suspend fun confirmPowerConsumed(slot: PowerSlot, afterMs: Long): Boolean {
-        val deadline = now() + 700L
+    private suspend fun confirmPowerConsumed(slot: PowerSlot, afterMs: Long, timeoutMs: Long = 700L): Boolean {
+        val deadline = now() + timeoutMs
         var lastFrameAt = 0L
         var spentFrames = 0
         while (!paused && now() < deadline) {
@@ -875,10 +888,14 @@ class Brain(
         return false
     }
 
-    /** Consome a confirmação uma única vez, inclusive se o loop de combate limpar o evento antes do vigia. */
-    private fun confirmPower2Use(tapAt: Long) {
-        if (tapAt > 0L && pendingPower2TapAt.compareAndSet(tapAt, 0L)) {
-            powerPolicy.recordAction(PowerSlot.SECOND, powerTimerNow())
+    /** Consome a confirmação uma única vez quando o poder 1 ou 2 foi realmente usado. */
+    private fun confirmTimedPowerUse(tapAt: Long) {
+        if (tapAt > 0L && pendingPowerTapAt.compareAndSet(tapAt, 0L)) {
+            val slot = pendingPowerSlot
+            pendingPowerSlot = null
+            if (slot == PowerSlot.FIRST || slot == PowerSlot.SECOND) {
+                powerPolicy.recordAction(slot, powerTimerNow())
+            }
         }
     }
 
@@ -1082,7 +1099,7 @@ class Brain(
         val specialWindow = n < evWindowUntil
         val powerSettings = PowerSettings(cfg.usePower1, cfg.usePower2, cfg.power1AfterSec)
         val powerPct = cfg.powerPct
-        val lastPower2At = powerPolicy.lastPower2At
+        val lastPowerAt = powerPolicy.lastPowerAt
         val timerNow = powerTimerNow()
         scope.launch(Dispatchers.IO) {
             runCatching {
@@ -1101,7 +1118,7 @@ class Brain(
                     sb.append(",\"poder1_apos_s\":").append(powerSettings.power1AfterSec)
                     sb.append(",\"power_pct\":").append(powerPct)
                     sb.append(",\"timer_elapsed_ms\":").append(timerNow)
-                    sb.append(",\"ultimo_poder2_ms\":").append(lastPower2At)
+                    sb.append(",\"ultimo_poder_ms\":").append(lastPowerAt)
                     sb.append(",\"hud\":").append(f3(sn.hud())).append(",\"roxo\":").append(f3(sn.purple()))
                     sb.append(",\"slots\":[")
                     for (i in 3 downTo 1) {

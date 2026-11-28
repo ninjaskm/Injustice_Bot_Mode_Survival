@@ -81,7 +81,7 @@ internal object CombatDecision {
         reading: PowerObservation,
         settings: PowerSettings,
         now: Long,
-        lastPower2At: Long,
+        lastPowerAt: Long,
     ): List<PowerSlot> {
         // Com X no poder 2, o poder 1 carregado pode ser usado imediatamente, sem aguardar o temporizador.
         if (reading.blocked2) {
@@ -91,7 +91,7 @@ internal object CombatDecision {
         return buildList {
             if (settings.usePower2 && reading.ready2) add(PowerSlot.SECOND)
             val timedFirst = settings.power1AfterSec > 0 &&
-                now - lastPower2At > settings.power1AfterSec * 1000L
+                now - lastPowerAt > settings.power1AfterSec * 1000L
             if (settings.usePower1 && reading.ready1 && (!settings.usePower2 || timedFirst)) {
                 add(PowerSlot.FIRST)
             }

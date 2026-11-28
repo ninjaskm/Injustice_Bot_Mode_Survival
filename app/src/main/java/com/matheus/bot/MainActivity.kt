@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
 
         label("Lutas até receber (0 = só se o time morrer)")
         val eFights = num(cfg.fightTarget)
-        label("Segundos após o poder 2 para liberar o poder 1 (0 = nunca; reinicia a cada luta)")
+        label("Segundos após usar o poder 1 ou 2 para liberar o poder 1 (0 = nunca)")
         val eP1 = num(cfg.power1AfterSec)
         label("Arrastos por rodada (padrão 6; executados em grupos de 3)")
         val eSwipes = num(cfg.comboSwipes)
