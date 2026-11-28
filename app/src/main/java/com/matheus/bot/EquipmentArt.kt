@@ -7,6 +7,7 @@ import org.opencv.android.Utils
 import org.opencv.core.Core
 import org.opencv.core.CvType
 import org.opencv.core.Mat
+import org.opencv.core.Rect
 import org.opencv.core.Size
 import org.opencv.imgproc.Imgproc
 import kotlin.math.roundToInt
@@ -108,12 +109,13 @@ internal object EquipmentArt {
     /** Pontuação da arte esperada perto da posição lida pelo OCR. */
     @Synchronized
     fun scoreNearList(frame: Bitmap, key: String, centerX: Float, halfWidth: Float = 0.07f): Float? {
-        val bins = listBins(frame, key) ?: return null
-        val first = ((centerX - halfWidth) * LIST_BINS).toInt().coerceIn(0, LIST_BINS - 1)
-        val last = ((centerX + halfWidth) * LIST_BINS).toInt().coerceIn(first, LIST_BINS - 1)
-        var best = -1f
-        for (i in first..last) best = maxOf(best, bins[i])
-        return best.coerceAtLeast(0f)
+        val template = templates[key] ?: return null
+        val strip = listStripFor(frame) ?: return null
+        val x0 = ((centerX - halfWidth) * strip.cols()).toInt().coerceIn(0, strip.cols() - 1)
+        val x1 = ((centerX + halfWidth) * strip.cols()).toInt().coerceIn(x0 + 1, strip.cols())
+        val roi = Mat(strip, Rect(x0, 0, x1 - x0, strip.rows()))
+        return try { score(roi, template, listScales).toFloat().coerceAtLeast(0f) }
+        finally { roi.release() }
     }
 
     /** Recusa reconhecimento por arte quando outro equipamento tem pontuação quase igual no mesmo ponto. */
@@ -129,16 +131,9 @@ internal object EquipmentArt {
     }
 
     private fun listBins(frame: Bitmap, key: String): FloatArray? {
-        if (!ready) return null
+        val strip = listStripFor(frame) ?: return null
         val template = templates[key] ?: return null
-        if (listCacheFrame !== frame) {
-            listCache.clear()
-            listStrip?.release()
-            listStrip = buildListStrip(frame)
-            listCacheFrame = frame
-        }
         listCache[key]?.let { return it }
-        val strip = listStrip ?: return null
         val bins = FloatArray(LIST_BINS) { -1f }
         for (scale in listScales) {
             val w = (template.cols() * scale).roundToInt().coerceAtLeast(8)
@@ -165,6 +160,17 @@ internal object EquipmentArt {
         return bins
     }
 
+    private fun listStripFor(frame: Bitmap): Mat? {
+        if (!ready) return null
+        if (listCacheFrame !== frame) {
+            listCache.clear()
+            listStrip?.release()
+            listStrip = buildListStrip(frame)
+            listCacheFrame = frame
+        }
+        return listStrip
+    }
+
     private fun buildListStrip(frame: Bitmap): Mat {
         val y0 = (LIST_Y0 * frame.height).toInt().coerceIn(0, frame.height - 2)
         val y1 = (LIST_Y1 * frame.height).toInt().coerceIn(y0 + 1, frame.height)
@@ -182,9 +188,11 @@ internal object EquipmentArt {
         return out
     }
 
-    private fun score(roi: Mat, template: Mat): Double {
+    private fun score(roi: Mat, template: Mat): Double = score(roi, template, scales)
+
+    private fun score(roi: Mat, template: Mat, searchScales: FloatArray): Double {
         var best = -1.0
-        for (scale in scales) {
+        for (scale in searchScales) {
             val w = (template.cols() * scale).roundToInt().coerceAtLeast(8)
             val h = (template.rows() * scale).roundToInt().coerceAtLeast(8)
             if (w >= roi.cols() || h >= roi.rows()) continue

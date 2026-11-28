@@ -122,12 +122,13 @@ class TeamSwap(
     /** Lê primeiro a metade esquerda e só analisa a direita se nenhum alvo pendente aparecer. */
     private suspend fun readGearListBoosted(b: Bitmap, pending: List<Target>): Screen {
         var startedAt = System.nanoTime()
-        val left = text.read(b, 0f, 0.58f, 0.56f, 0.97f)
+        // A faixa de nome/arte da lista fica no terço inferior; reduzir altura e largura acelera o OCR.
+        val left = text.read(b, 0f, 0.59f, 0.56f, 0.92f, maxWidth = 720)
         Perf.addUs("equipment_ocr_left", (System.nanoTime() - startedAt) / 1000)
         if (pending.any { findGearName(left, it, yMin = equipLayout.stripMinY) != null }) return left
         if (pending.any { findGearCard(b, left, it, equipLayout.stripMinY, phase = 0) != null }) return left
         startedAt = System.nanoTime()
-        val right = text.read(b, 0.44f, 0.58f, 1f, 0.97f)
+        val right = text.read(b, 0.44f, 0.59f, 1f, 0.92f, maxWidth = 720)
         Perf.addUs("equipment_ocr_right", (System.nanoTime() - startedAt) / 1000)
         return Screen(left.words + right.words)
     }
@@ -289,8 +290,10 @@ class TeamSwap(
         if (cfg.artMode <= 0 || !EquipmentArt.has(artKey)) return textHit
 
         if (textHit != null) {
+            // Só faz a comparação visual quando o modo configurado usa a arte para vetar OCR.
+            if (cfg.artMode < 2 || phase >= 2) return textHit
             val score = EquipmentArt.scoreNearList(b, artKey, textHit.cx) ?: return textHit
-            if (cfg.artMode >= 2 && phase < 2 && score < cfg.artVeto / 100f) return null
+            if (score < cfg.artVeto / 100f) return null
             return textHit
         }
 
@@ -642,7 +645,7 @@ class TeamSwap(
                     var freshList = readGearListBoosted(latest, listOf(t))
                     var freshWord = findGearCard(latest, freshList, t, lay.stripMinY, phase)
                     if (freshWord == null) {
-                        val fullStrip = text.read(latest, 0f, lay.stripMinY, 1f, 0.97f)
+                        val fullStrip = text.read(latest, 0f, lay.stripMinY, 1f, 0.92f, maxWidth = 960)
                         freshList = Screen(freshList.words + fullStrip.words)
                         freshWord = findGearCard(latest, freshList, t, lay.stripMinY, phase)
                     }
@@ -1168,16 +1171,32 @@ class TeamSwap(
         val end = now() + maxMs
         var lastFrame: Bitmap? = null
         var hits = 0
+        var framesSinceOcr = 0
+        var wrongItemVisible = false
         while (currentCoroutineContext().isActive && !isPaused() && now() < end) {
             val frame = cap.latestFrame()
             if (frame == null || frame.first === lastFrame) { delay(20); continue }
             lastFrame = frame.first
-            val slot = readEquipmentSlot(frame.first, idx, lay)
-            val wrong = wrongItemName(slot, target, idx, lay)
-            val expected = wrong == null &&
-                (slotHas(slot, target, idx, lay) || gearNameInSlot(slot, target, idx, lay) ||
-                    EquipmentArt.matches(frame.first, target.artKey ?: target.key, lay.slotX[idx]))
-            hits = if (expected) hits + 1 else 0
+            val sample = framesSinceOcr
+            // A imagem do slot é barata; OCR roda no primeiro quadro e depois a cada três,
+            // mantendo a rejeição de item errado sem bloquear cada captura esperando o ML Kit.
+            var slot = Screen(emptyList())
+            if (sample == 0) {
+                slot = readEquipmentSlot(frame.first, idx, lay)
+                wrongItemVisible = wrongItemName(slot, target, idx, lay) != null
+            }
+            framesSinceOcr = (framesSinceOcr + 1) % 3
+            // O quadro intermediário deixa o capturador respirar entre o OCR e a comparação visual.
+            if (sample == 2) { delay(1); continue }
+            if (wrongItemVisible) {
+                hits = 0
+            } else if (sample == 0) {
+                val expectedByText = slotHas(slot, target, idx, lay) || gearNameInSlot(slot, target, idx, lay)
+                if (expectedByText) hits++
+            } else {
+                val expectedByArt = EquipmentArt.matches(frame.first, target.artKey ?: target.key, lay.slotX[idx])
+                hits = if (expectedByArt) hits + 1 else 0
+            }
             if (hits >= 2) return true
             delay(20)
         }
