@@ -46,7 +46,9 @@ internal object TeamCatalog {
     val characterSlotX = floatArrayOf(0.1375f, 0.306f, 0.476f)
     const val characterSlotY = 0.23f
 
-    val characterLayout = Layout(characterSlotX, characterSlotY, 0.28f..0.50f, 0.10f, 0.50f, 0.08f, 0.78f, 0.23f, false)
+    // Na tela de substituição em alguns aparelhos, o nome aparece por volta de 24% da altura;
+    // a faixa anterior começava em 28% e ignorava os personagens já colocados nos quadrados.
+    val characterLayout = Layout(characterSlotX, characterSlotY, 0.20f..0.50f, 0.10f, 0.50f, 0.08f, 0.78f, 0.23f, false)
     val equipmentLayout = Layout(floatArrayOf(0.328f, 0.494f, 0.658f), 0.32f, 0.37f..0.47f, 0.09f, 0.62f, 0.09f, 0.765f, 0.293f, true)
 
     private val gearAlt = mapOf(

@@ -25,17 +25,18 @@ class BotConfig(ctx: Context) {
         if (!p.getBoolean("pingVerticalTimingApplied", false)) {
             p.edit().putInt("pingLearnedLeadMs", -1).putBoolean("pingVerticalTimingApplied", true).apply()
         }
+        // Reduz o padrão de aceitação da arte para 50% nas instalações existentes, preservando outros valores personalizados.
+        if (!p.getBoolean("artAccept50DefaultApplied", false)) {
+            val edit = p.edit()
+            if (p.getInt("artAccept", 60) == 60) edit.putInt("artAccept", 50)
+            edit.putBoolean("artAccept50DefaultApplied", true).apply()
+        }
     }
 
     /** Depois de N lutas, vai em "Parar e receber". 0 = só para quando o time morrer. */
     var fightTarget: Int
         get() = p.getInt("fightTarget", 0)
         set(v) = p.edit().putInt("fightTarget", v).apply()
-
-    /** Bloqueio com 2 dedos. Pronto, mas desligado por padrão. */
-    var block: Boolean
-        get() = p.getBoolean("block", false)
-        set(v) = p.edit().putBoolean("block", v).apply()
 
     /** Poderes habilitados. O poder 3 preserva a preferência antiga `ult` em instalações existentes. */
     var usePower1: Boolean
@@ -47,7 +48,7 @@ class BotConfig(ctx: Context) {
         set(v) = p.edit().putBoolean("usePower2", v).apply()
 
     var usePower3: Boolean
-        get() = p.getBoolean("usePower3", p.getBoolean("ult", false))
+        get() = p.getBoolean("usePower3", p.getBoolean("ult", true))
         set(v) = p.edit().putBoolean("usePower3", v).apply()
 
     /** Usa o poder 1 se ficar N segundos sem o poder 2. 0 = nunca. */
@@ -95,18 +96,14 @@ class BotConfig(ctx: Context) {
         get() = p.getInt("captureScalePct", 100)
         set(v) = p.edit().putInt("captureScalePct", v).apply()
 
-    /**
-     * Reconhecer o personagem pela ARTE da carta na montagem de times (CardArt):
-     * 0 = desligado (só OCR, como antes); 1 = a arte só AJUDA quando o OCR não achou a carta; 2 = também REJEITA a carta que o OCR achou
-     * se a arte for claramente de outra versão (valem as duas primeiras rodadas de busca; a 3ª volta só com o OCR).
-     */
+    /** Reconhecimento de personagem: 0 = só OCR; 1/2 = arte primeiro, com validação rápida do nome por OCR. */
     var artMode: Int
         get() = p.getInt("artMode", 2)
         set(v) = p.edit().putInt("artMode", v).apply()
 
     /** Pontuação mínima da arte (%) para ACEITAR uma carta que o OCR não leu. Ajuste olhando debug/arte_scores.txt. */
     var artAccept: Int
-        get() = p.getInt("artAccept", 60)
+        get() = p.getInt("artAccept", 50)
         set(v) = p.edit().putInt("artAccept", v).apply()
 
     /** Pontuação (%) abaixo da qual a arte REJEITA a carta que o OCR achou (modo 2). */

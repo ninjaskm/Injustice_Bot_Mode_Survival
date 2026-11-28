@@ -13,7 +13,7 @@ import org.opencv.imgproc.Imgproc
 import kotlin.math.roundToInt
 
 /**
- * Reconhece o personagem pela ARTE da carta (sem ler texto): compara um recorte da arte de referência com a faixa da lista de baixo
+ * Localiza o personagem primeiro pela ARTE e confirma o nome por OCR: compara um recorte da arte de referência com a faixa da lista de baixo
  * (template matching do OpenCV, em 3 escalas). Serve para separar as VERSÕES da mesma carta (Apocalipse "Contenção" x "Noite Mais Densa",
  * Nevasca nível 50 x "Regime", Batman Ninja x "Foice", Caçador nível 50 x 45) sem depender do OCR ler o subtítulo sobre arte brilhante.
  *

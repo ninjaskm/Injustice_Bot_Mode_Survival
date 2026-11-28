@@ -43,13 +43,29 @@ class Snap(val w: Int, val h: Int, private val hsv: Mat, private val gray: Mat) 
      * Combate = slots roxos embaixo + um pouco de azul da vida no topo.
      * O limite do azul é baixo de propósito: com a vida do personagem baixa a barra encolhe e o limite antigo (8%) falhava.
      */
-    fun isCombat(): Boolean = hud() > 0.02 && purple() > 0.10
+    // No Pixel 6 API 34 os slots roxos ficam mais altos e só ~6% da faixa analisada
+    // coincide com a máscara HSV; 10% deixava a luta inteira como "desconhecida".
+    // A barra azul do HUD continua obrigatória para não confundir menus roxos com combate.
+    fun isCombat(): Boolean = hud() > 0.02 && purple() > 0.04
 
     /**
      * Versão folgada, só usada quando o bot JÁ está em combate: basta um dos dois sinais (e bem fraco).
      * Durante especiais e efeitos a barra de vida some um tempo, e o critério normal falhava no meio da luta.
      */
     fun isCombatLoose(): Boolean = hud() > 0.008 || purple() > 0.04
+
+    /** Disco grande com setores dourados e ponteiro central inferior da roleta de sobrevivência. */
+    fun rouletteWheel(): Boolean {
+        val wheelGold = frac(
+            r(0.04f, 0.08f, 0.96f, 0.90f),
+            Scalar(8.0, 45.0, 75.0), Scalar(38.0, 255.0, 255.0),
+        )
+        val pointerGold = frac(
+            r(0.46f, 0.80f, 0.54f, 0.97f),
+            Scalar(8.0, 65.0, 110.0), Scalar(38.0, 255.0, 255.0),
+        )
+        return wheelGold > 0.12 && pointerGold > 0.035
+    }
 
     /** Brilho médio (0..1) do slot de poder 1 (direita), 2 (meio) ou 3 (esquerda). */
     fun slotV(i: Int): Double {
@@ -107,7 +123,47 @@ class Snap(val w: Int, val h: Int, private val hsv: Mat, private val gray: Mat) 
             break
         }
         sub.release(); blur.release(); c.release()
-        return res
+        if (res != null) return res
+
+        // Em capturas compactas o anel pode ficar fino demais para o Hough. O centro branco continua nítido;
+        // aceita-o apenas se houver a barra vertical característica logo acima.
+        val source = Mat(gray, rect)
+        val bright = Mat()
+        Imgproc.threshold(source, bright, 235.0, 255.0, Imgproc.THRESH_BINARY)
+        source.release()
+        val hierarchy = Mat()
+        val contours = ArrayList<MatOfPoint>()
+        try {
+            Imgproc.findContours(bright, contours, hierarchy, Imgproc.RETR_EXTERNAL, Imgproc.CHAIN_APPROX_SIMPLE)
+            val candidates = contours.asSequence()
+                .filter { val area = Imgproc.contourArea(it); area in 4.0..100.0 }
+                .sortedByDescending { Imgproc.contourArea(it) }
+            for (contour in candidates) {
+                val box = Imgproc.boundingRect(contour)
+                val aspect = box.width.toFloat() / box.height.coerceAtLeast(1)
+                if (aspect !in 0.35f..2.8f) continue
+                val px = rect.x + box.x + box.width / 2f
+                val py = rect.y + box.y + box.height / 2f
+                if (hasBarAbove(px, py)) return PointF((px / w).toFloat(), (py / h).toFloat())
+            }
+        } finally {
+            contours.forEach { it.release() }
+            hierarchy.release(); bright.release()
+        }
+        return null
+    }
+
+    private fun hasBarAbove(px: Float, py: Float): Boolean {
+        val barRect = r(((px - 0.03f * w) / w).toFloat(), ((py - 0.34f * h) / h).toFloat(),
+            ((px + 0.04f * w) / w).toFloat(), ((py - 0.10f * h) / h).toFloat())
+        val bs = Mat(hsv, barRect)
+        val mask = Mat()
+        Core.inRange(bs, Scalar(0.0, 0.0, 160.0), Scalar(180.0, 120.0, 255.0), mask)
+        val col = Mat()
+        Core.reduce(mask, col, 0, Core.REDUCE_AVG, CvType.CV_32F)
+        val best = Core.minMaxLoc(col).maxVal / 255.0
+        bs.release(); mask.release(); col.release()
+        return best >= 0.35
     }
 
     /**
@@ -122,7 +178,9 @@ class Snap(val w: Int, val h: Int, private val hsv: Mat, private val gray: Mat) 
         val blur = Mat()
         Imgproc.GaussianBlur(sub, blur, Size(5.0, 5.0), 1.5)
         val c = Mat()
-        Imgproc.HoughCircles(blur, c, Imgproc.HOUGH_GRADIENT, 1.2, 40.0, 100.0, 26.0, 16, 34)
+        // O círculo de mira passa de 34 px em capturas de 761–800 px de largura; o limite antigo
+        // rejeitava justamente a captura de replay no aparelho, embora a barra vertical estivesse presente.
+        Imgproc.HoughCircles(blur, c, Imgproc.HOUGH_GRADIENT, 1.2, 40.0, 100.0, 26.0, 16, 46)
         var res: PointF? = null
         for (i in 0 until c.cols()) {
             val v = c.get(0, i)
@@ -137,7 +195,7 @@ class Snap(val w: Int, val h: Int, private val hsv: Mat, private val gray: Mat) 
             Core.reduce(m, col, 0, Core.REDUCE_AVG, CvType.CV_32F)
             val best = Core.minMaxLoc(col).maxVal / 255.0   // coluna mais clara: uma linha vertical cheia dá perto de 1
             bs.release(); m.release(); col.release()
-            if (best >= 0.55) { res = PointF((px / w).toFloat(), (py / h).toFloat()); break }
+            if (best >= 0.35) { res = PointF((px / w).toFloat(), (py / h).toFloat()); break }
         }
         sub.release(); blur.release(); c.release()
         return res
@@ -351,8 +409,9 @@ object Heur {
     const val PING_X1 = 0.595f
     const val PING_Y0 = 0.08f
     const val PING_Y1 = 0.88f
-    const val PING_CENTER_X = 0.565f
-    const val PING_CENTER_Y = 0.445f
+    const val PING_CENTER_X = 0.580f
+    // Centro da mira branca medido na captura de pingue-pongue (x≈419, y≈169 em 741×334).
+    const val PING_CENTER_Y = 0.505f
 
     /** Leitor reutilizável: evita criar/copiar vários Mat do OpenCV a cada quadro do minigame. */
     class PingProfileReader(firstFrame: Bitmap, private val bins: Int) {

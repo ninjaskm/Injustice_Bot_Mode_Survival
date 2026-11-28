@@ -14,12 +14,58 @@ class TextVision {
 
     companion object {
         /** MAIÚSCULA, sem acento e sem símbolos: "Avançar!" -> "AVANCAR". */
-        fun norm(s: String): String =
+        private val englishLabels = listOf(
+            "CREATE YOUR TEAM" to "CRIE SUA EQUIPE",
+            "ONLINE BATTLE" to "BATALHA",
+            "CURRENT LEVEL" to "NIVEL ATUAL",
+            "SUPPORT UPGRADES" to "MELHORIAS DE SUPORTE",
+            "STOP AND CLAIM" to "PARAR E RECEBER",
+            "ALL REWARDS" to "TODAS AS RECOMPENSAS",
+            "LEAVE MODE" to "SAIR DO MODO",
+            "SURVIVOR" to "SOBREVIVENTE",
+            "COLLECTION" to "COLECAO",
+            "EQUIPMENT" to "EQUIPAMENTO",
+            "EQUIP" to "EQUIPAR",
+            "FIGHT" to "LUTAR",
+            "REPLAY" to "REPETIR",
+            "REPEAT" to "REPETIR",
+            "CONTINUE" to "CONTINUAR",
+            "ADVANCE" to "AVANCAR",
+            "NEXT" to "AVANCAR",
+            "CLOSE" to "FECHAR",
+            "ACCEPT" to "ACEITAR",
+            "COLLECT" to "COLETAR",
+            "REDEEM" to "RESGATAR",
+            "CLAIM" to "RECEBER",
+            "RECEIVE" to "RECEBER",
+            "TEAM" to "EQUIPE",
+            "PLAY" to "JOGAR",
+            "STORE" to "LOJA",
+            "BATTLE" to "BATALHA",
+            "VICTORY" to "VITORIA",
+            "EQUIPPED" to "EQUIPADO",
+            "CANCEL" to "CANCELAR",
+            "BACK" to "VOLTAR",
+            "SWAP" to "SUBSTITUIR",
+            "REPLACE" to "SUBSTITUIR",
+            "CONFIRM" to "CONFIRMAR",
+        )
+
+        private fun canonicalizeLabels(s: String): String {
+            var out = s
+            for ((english, portuguese) in englishLabels) {
+                out = out.replace(Regex("(?<![A-Z0-9])${Regex.escape(english)}(?![A-Z0-9])"), portuguese)
+            }
+            return out
+        }
+
+        fun norm(s: String): String = canonicalizeLabels(
             Normalizer.normalize(s, Normalizer.Form.NFD)
                 .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
                 .uppercase()
                 .replace(Regex("[^A-Z0-9 ]"), "")
                 .trim()
+        )
     }
 
     /** Lê o quadro inteiro (ou só um recorte em proporção) e devolve palavras e linhas normalizadas. */

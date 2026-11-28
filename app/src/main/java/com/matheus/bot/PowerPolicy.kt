@@ -20,7 +20,7 @@ internal class PowerPolicy(private val config: BotConfig) {
 
     /** Recebe a observação produzida pela leitura da tela e aplica cooldown; nenhum gesto é executado aqui. */
     fun select(reading: PowerObservation, now: Long): PowerSlot? {
-        val settings = PowerSettings(config.usePower1, config.usePower2, config.power1AfterSec)
+        val settings = PowerSettings(config.usePower1, config.usePower2, config.usePower3, config.power1AfterSec)
         for (slot in CombatDecision.powerCandidates(reading, settings, now, lastPowerAt)) {
             val attempt = attemptGuard.tryAllow(slot, now)
             if (attempt.blockedNow) Session.inc("poder${slot.number}_travado")

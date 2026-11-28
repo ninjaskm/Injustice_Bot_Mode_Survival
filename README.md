@@ -261,7 +261,7 @@ Usar qualquer poder abre a **janela de minigame de 8 s** (`markPower`).
 - **Replay:** cada captura guarda a imagem `.jpg` e um `.json` com observações e configurações usadas. `CombatFrameReplay` alimenta essas observações às mesmas regras de decisão.
 
 ### Combo
-`comboSwipes` arrastos horizontais, enviados em lotes de `comboBatch` (padrão: 6 arrastos em 3 lotes de 2): y aleatório entre 38% e 65% da altura, início em x 56–64%, comprimento 14–20% da largura (máx. ≈ 84%, longe dos botões do Android), duração 40–59 ms. A pausa automática entre arrastos é 30% da duração do gesto; um valor configurado manualmente recebe aumento de 30%. Entre lotes, espera 30 ms e tenta usar um poder com a leitura do vigia se tiver até 100 ms; se estiver mais antiga, lê o quadro mais recente. Com o poder 2 com X, o poder 1 carregado é a alternativa imediata. Dentro de um lote o combo não pode ser interrompido. Ao fim do ciclo, aguarda até 450 ms antes de recomeçar, mas interrompe a pausa se um poder ou minigame ficar pronto; se `block` estiver ligado, executa primeiro o bloqueio de 2 dedos (350 ms).
+`comboSwipes` arrastos horizontais (padrão: 6), em grupos de quatro: y aleatório entre 38% e 65% da altura, início em x 56–64%, comprimento 14–20% da largura (máx. ≈ 84%, longe dos botões do Android), duração 110–140 ms. Os arrastos começam com cerca de 250 ms entre si; após cada grupo, há uma pausa monitorada de 1075 ms. Durante o intervalo, o bot continua verificando poderes e minigames e interrompe a pausa assim que algum estiver pronto. Se o Android cancelar um arrasto, tenta mais uma vez por 150 ms; se também falhar, encerra o ciclo atual. Se `block` estiver ligado, executa primeiro o bloqueio de 2 dedos (350 ms).
 
 ### Vigia (`watch`)
 Coroutine própria que, **em combate**, lê cada quadro novo só com recortes pequenos:
@@ -340,7 +340,7 @@ Separa as **versões** da mesma carta sem depender do OCR ler o subtítulo sobre
 - **Referências:** recortes só da arte (sem nível, subtítulo, nome nem números) de `assets/cartas/equipe1.jpg` e `equipe2.jpg`. Time 1 (Flash Reverso, Apocalipse, Nevasca) tem uma referência cada (o quadrado); Batman, Cavaleiro Arkham e Caçador de Marte têm duas (o quadrado e a lista de baixo).
 - **Comparação:** *template matching* (`TM_CCOEFF_NORMED`, cor) em 3 escalas (0,88 / 1,0 / 1,14), com foto e quadro reduzidos a 640 px de largura, na faixa da lista (y 0,43–0,80). Guarda a melhor pontuação (0 a 1) em 100 faixas horizontais, com cache por quadro.
 - **Uso** (`TeamSwap.findCard`, só personagens; equipamentos seguem só com texto):
-  - o texto achou a carta e a arte nessa posição pontua abaixo de `artVeto`: **rejeita** (versão errada), só no modo 2 e só nas 2 primeiras rodadas (a 3ª rodada volta a valer só o texto, como válvula de segurança);
+  - o texto achou a carta e a arte nessa posição pontua abaixo de `artVeto`: **rejeita** (provável falso positivo do OCR), em todas as rodadas no modo 2;
   - o texto não achou e a melhor carta pela arte pontua pelo menos `artAccept`: **aceita** (o nível lido e o subtítulo errado ainda valem) e guarda até 3 prints por personagem em `debug/arte_aceito_*`.
 - **Diagnóstico:** `debug/arte_scores.txt` (até 600 linhas por sessão, nunca apagado pelo `DebugStore`).
 - **Limites conhecidos:** não há foto das versões erradas (compara só com a certa); o recorte depende de a tela ter a mesma proporção da foto (mesmo aparelho); os limites 60 e 30 são um palpite, ainda não medido.

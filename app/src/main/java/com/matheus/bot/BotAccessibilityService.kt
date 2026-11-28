@@ -169,9 +169,4 @@ class BotAccessibilityService : AccessibilityService() {
         return run(first.continueStroke(pth(x2, y2, x2, y2), 0, holdMs.coerceAtLeast(1), false))
     }
 
-    /** Bloqueio: dois dedos ao mesmo tempo. */
-    suspend fun block(w: Int, h: Int, dur: Long) = run(
-        stroke(w * 0.60f, h * 0.45f, w * 0.60f, h * 0.45f, dur),
-        stroke(w * 0.72f, h * 0.55f, w * 0.72f, h * 0.55f, dur),
-    )
 }

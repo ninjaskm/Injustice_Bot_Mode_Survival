@@ -114,7 +114,7 @@ internal object EquipmentArt {
         val x0 = ((centerX - halfWidth) * strip.cols()).toInt().coerceIn(0, strip.cols() - 1)
         val x1 = ((centerX + halfWidth) * strip.cols()).toInt().coerceIn(x0 + 1, strip.cols())
         val roi = Mat(strip, Rect(x0, 0, x1 - x0, strip.rows()))
-        return try { score(roi, template, listScales).toFloat().coerceAtLeast(0f) }
+        return try { scoreList(roi, template, key).toFloat().coerceAtLeast(0f) }
         finally { roi.release() }
     }
 
@@ -135,9 +135,9 @@ internal object EquipmentArt {
         val template = templates[key] ?: return null
         listCache[key]?.let { return it }
         val bins = FloatArray(LIST_BINS) { -1f }
-        for (scale in listScales) {
-            val w = (template.cols() * scale).roundToInt().coerceAtLeast(8)
-            val h = (template.rows() * scale).roundToInt().coerceAtLeast(8)
+        for ((scaleX, scaleY) in listScalePairs(key)) {
+            val w = (template.cols() * scaleX).roundToInt().coerceAtLeast(8)
+            val h = (template.rows() * scaleY).roundToInt().coerceAtLeast(8)
             if (w >= strip.cols() || h >= strip.rows()) continue
             val resized = Mat()
             Imgproc.resize(template, resized, Size(w.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
@@ -190,11 +190,26 @@ internal object EquipmentArt {
 
     private fun score(roi: Mat, template: Mat): Double = score(roi, template, scales)
 
+    private fun scoreList(roi: Mat, template: Mat, key: String): Double =
+        scoreWithPairs(roi, template, listScalePairs(key))
+
     private fun score(roi: Mat, template: Mat, searchScales: FloatArray): Double {
+        return scoreWithPairs(roi, template, searchScales.map { it to it })
+    }
+
+    /** Algumas cartas do carrossel esmagam a arte na vertical; cobre isso sem distorcer a prova do slot equipado. */
+    private fun listScalePairs(key: String): List<Pair<Float, Float>> {
+        val uniform = listScales.map { it to it }
+        if (key != "ARMADURA") return uniform
+        return uniform + listOf(0.40f, 0.46f, 0.52f, 0.58f, 0.64f, 0.70f)
+            .flatMap { sx -> listOf(0.22f, 0.28f, 0.34f, 0.40f).map { sy -> sx to sy } }
+    }
+
+    private fun scoreWithPairs(roi: Mat, template: Mat, scalePairs: List<Pair<Float, Float>>): Double {
         var best = -1.0
-        for (scale in searchScales) {
-            val w = (template.cols() * scale).roundToInt().coerceAtLeast(8)
-            val h = (template.rows() * scale).roundToInt().coerceAtLeast(8)
+        for ((scaleX, scaleY) in scalePairs) {
+            val w = (template.cols() * scaleX).roundToInt().coerceAtLeast(8)
+            val h = (template.rows() * scaleY).roundToInt().coerceAtLeast(8)
             if (w >= roi.cols() || h >= roi.rows()) continue
             val resized = Mat()
             Imgproc.resize(template, resized, Size(w.toDouble(), h.toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)

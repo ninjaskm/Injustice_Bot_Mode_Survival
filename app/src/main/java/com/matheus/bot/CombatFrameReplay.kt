@@ -59,6 +59,7 @@ internal object CombatFrameReplay {
             powerSettings = PowerSettings(
                 usePower1 = booleanField("usar_poder1").find(json)?.groupValues?.get(1)?.toBoolean() ?: true,
                 usePower2 = booleanField("usar_poder2").find(json)?.groupValues?.get(1)?.toBoolean() ?: true,
+                usePower3 = booleanField("usar_poder3").find(json)?.groupValues?.get(1)?.toBoolean() ?: false,
                 power1AfterSec = integerField("poder1_apos_s").find(json)?.groupValues?.get(1)?.toIntOrNull() ?: 0,
             ),
             powerPct = integerField("power_pct").find(json)?.groupValues?.get(1)?.toIntOrNull() ?: 55,

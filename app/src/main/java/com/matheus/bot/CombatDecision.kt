@@ -35,6 +35,7 @@ internal data class PowerObservation(
 internal data class PowerSettings(
     val usePower1: Boolean,
     val usePower2: Boolean,
+    val usePower3: Boolean,
     val power1AfterSec: Int,
 )
 
@@ -83,9 +84,13 @@ internal object CombatDecision {
         now: Long,
         lastPowerAt: Long,
     ): List<PowerSlot> {
-        // Com X no poder 2, o poder 1 carregado pode ser usado imediatamente, sem aguardar o temporizador.
+        // A ultimate (poder 3) fica reservada para quando o poder 2 estiver bloqueado,
+        // conforme a estratégia descrita na tela de configurações.
         if (reading.blocked2) {
-            return if (settings.usePower1 && reading.ready1) listOf(PowerSlot.FIRST) else emptyList()
+            return buildList {
+                if (settings.usePower3 && reading.ready3 && !reading.blocked3) add(PowerSlot.ULT)
+                if (settings.usePower1 && reading.ready1) add(PowerSlot.FIRST)
+            }
         }
 
         return buildList {

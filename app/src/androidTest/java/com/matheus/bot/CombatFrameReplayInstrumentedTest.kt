@@ -37,7 +37,7 @@ class CombatFrameReplayInstrumentedTest {
                 val readEvent = textVision.read(bitmap, 0.42f, 0.12f, 0.98f, 0.36f, maxWidth = 640)
                 val readMini = CombatDecision.minigame(readEvent, frame.allowGenericBar)
                 val readCandidates = readPower?.let {
-                    CombatDecision.powerCandidates(it, frame.powerSettings, frame.capturedAt, frame.lastPower2At)
+                    CombatDecision.powerCandidates(it, frame.powerSettings, frame.capturedAt, frame.lastPowerAt)
                 }.orEmpty()
                 rows += listOf(
                     csv(frame.file.name),
