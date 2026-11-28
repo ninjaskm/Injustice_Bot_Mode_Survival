@@ -804,20 +804,19 @@ class Brain(
             deadVotes = 0
             enter(Sc.LOBBY_VIVO)
             val label = if (TextVision.norm(lutar.text).contains("REPETIR")) "REPETIR" else "LUTAR"
-            val sinceLastTap = now() - lastMenuTapAt
-            if (lastMenuTapLabel == label && sinceLastTap in 0L..1000L) {
-                trying("Aguardando o jogo abrir a luta")
-                delay(180)
-                return
-            }
-            // No lobby confirmado, toque no centro calibrado do botão circular. O centro é mais estável que
-            // as caixas OCR (que variam entre LUTAR e REPETIR) e cada nova leitura tenta de novo se não sair.
+            // Repõe o comportamento das versões estáveis: toca no centro da palavra que o OCR realmente leu.
+            // O lobby já foi confirmado por texto/anel, então aqui não usamos a trava genérica de duplo toque.
             prepareRoulette("botão $label")
-            trying("Tocando no centro de $label para iniciar a luta $round")
-            say("Iniciando luta $round")
+            trying("OCR leu $label; tocando para iniciar a luta $round")
             lastMenuTapLabel = label
             lastMenuTapAt = now()
-            if (!g.tap(bmp.width * 0.61f, bmp.height * 0.47f)) lastMenuTapAt = 0L
+            val sent = g.tap(lutar.cx * bmp.width, lutar.cy * bmp.height)
+            // Só se o Android rejeitar o gesto tenta o ponto central visual como recuperação.
+            if (!sent) {
+                lastMenuTapAt = 0L
+                trying("Toque OCR rejeitado; tentando centro do botão $label")
+                g.tap(bmp.width * 0.61f, bmp.height * 0.47f)
+            }
             delay(1000)
         } else {
             // Sem o botão LUTAR: confirma por 3 pontos antes de concluir "time morto". Cada validador (X do botão, caveira nas cartas)
