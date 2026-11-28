@@ -354,6 +354,38 @@ object Heur {
     const val PING_CENTER_X = 0.565f
     const val PING_CENTER_Y = 0.445f
 
+    /** Leitor reutilizável: evita criar/copiar vários Mat do OpenCV a cada quadro do minigame. */
+    class PingProfileReader(firstFrame: Bitmap, private val bins: Int) {
+        private val x0 = (PING_X0 * firstFrame.width).toInt().coerceIn(0, firstFrame.width - 2)
+        private val y0 = (PING_Y0 * firstFrame.height).toInt().coerceIn(0, firstFrame.height - 2)
+        private val width = ((PING_X1 * firstFrame.width).toInt().coerceIn(x0 + 1, firstFrame.width) - x0)
+        private val height = ((PING_Y1 * firstFrame.height).toInt().coerceIn(y0 + 1, firstFrame.height) - y0)
+        private val pixels = IntArray(width * height)
+        private val bright = IntArray(bins)
+        private val totals = IntArray(bins)
+        private val profile = FloatArray(bins)
+
+        fun read(frame: Bitmap): FloatArray {
+            java.util.Arrays.fill(bright, 0)
+            java.util.Arrays.fill(totals, 0)
+            frame.getPixels(pixels, 0, width, x0, y0, width, height)
+            for (row in 0 until height) {
+                val bin = (row * bins / height).coerceAtMost(bins - 1)
+                val start = row * width
+                var count = 0
+                for (col in 0 until width) {
+                    val color = pixels[start + col]
+                    val luminance = (((color shr 16 and 0xff) * 77) + ((color shr 8 and 0xff) * 150) + ((color and 0xff) * 29)) shr 8
+                    if (luminance > 95) count++
+                }
+                bright[bin] += count
+                totals[bin] += width
+            }
+            for (i in 0 until bins) profile[i] = if (totals[i] == 0) 0f else bright[i].toFloat() / totals[i]
+            return profile
+        }
+    }
+
     /**
      * Perfil do PING PONG: para cada uma de `bins` linhas (cima para baixo, cobrindo PING_Y0..PING_Y1),
      * a fração de pixels brilhantes na coluna da agulha. Recorta antes de converter para processar quadros rapidamente.

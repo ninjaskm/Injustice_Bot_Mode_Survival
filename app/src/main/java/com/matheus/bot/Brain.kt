@@ -1266,6 +1266,7 @@ class Brain(
         val rec = k < 2
         val n = 160
         val bg = FloatArray(n) { 1f }
+        var profileReader: Heur.PingProfileReader? = null
         val ts = ArrayList<Long>()
         val ys = ArrayList<Float>()
         val log = StringBuilder()
@@ -1291,7 +1292,8 @@ class Brain(
             lastBmp = b
             Perf.gap("ping_gap")
             val tf = fr.second   // horário REAL da captura do quadro (ms) quando o carimbo é confiável; senão, o de agora
-            val prof = Perf.time("ping_profile_vertical") { Heur.pingProfileVertical(b, n) }
+            val reader = profileReader ?: Heur.PingProfileReader(b, n).also { profileReader = it }
+            val prof = Perf.time("ping_profile_vertical") { reader.read(b) }
             val y = if (frames >= 1) pingMarker(prof, bg) else null
             for (i in 0 until n) if (prof[i] < bg[i]) bg[i] = prof[i]
             frames++
@@ -1345,7 +1347,7 @@ class Brain(
                 if (fr2 == null) { delay(1); continue }
                 if (fr2.first === lb) { delay(1); continue }
                 lb = fr2.first
-                val prof2 = Heur.pingProfileVertical(fr2.first, n)
+                val prof2 = profileReader!!.read(fr2.first)
                 val y2 = pingMarker(prof2, bg)
                 if (y2 != null) { ts.add(fr2.second); ys.add(y2) }
             }
