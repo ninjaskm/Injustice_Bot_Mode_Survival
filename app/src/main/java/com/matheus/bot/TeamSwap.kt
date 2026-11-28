@@ -55,10 +55,10 @@ class TeamSwap(
     /** Acelera somente as fases do gesto de equipar; mantém cada fase acima do mínimo aceito pelo Android. */
     private fun equipGestureMs(ms: Long) = (ms / 3L).coerceAtLeast(1L)
 
-    // Busca: equipamentos movem 600 ms e esperam 120 ms antes do OCR; personagens movem 190 ms e esperam 125 ms.
+    // A busca usa o mesmo arrasto sem impulso dos personagens; equipamentos levam 10% a mais no movimento.
     // Ambos mantêm 110 ms parado no fim do gesto para a lista não ganhar impulso.
     private val charScrollMoveMs = 190L
-    private val equipScrollMoveMs = 600L
+    private val equipScrollMoveMs = charScrollMoveMs * 110L / 100L
     private val charScrollHoldMs = 110L
     private val charSettleMs = 125L
     private val equipScrollSettleMs = 120L
