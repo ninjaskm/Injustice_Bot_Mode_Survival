@@ -78,8 +78,46 @@ internal class PowerAttemptGuard {
 
 /** Regras determinísticas do combate. Não lê pixels e não executa gestos. */
 internal object CombatDecision {
-    /** Agenda o toque 20% antes do tempo restante previsto até o marcador cruzar a mira. */
-    fun pingPongTapWait(remainingSeconds: Float): Float = remainingSeconds * 0.80f
+    const val MIN_ARROW_SWIPES = 22
+    private const val ARROW_SWIPES_PER_BATCH = 4
+
+    /** Mantém lotes pequenos, mas completa ao menos 22 arrastos antes de aceitar que a seta sumiu. */
+    fun nextArrowSwipeBatchSize(sent: Int): Int =
+        if (sent < MIN_ARROW_SWIPES) minOf(ARROW_SWIPES_PER_BATCH, MIN_ARROW_SWIPES - sent)
+        else ARROW_SWIPES_PER_BATCH
+
+    /** Estima sentido e velocidade vertical pela regressão linear das últimas 12 posições válidas. */
+    fun pingPongVerticalVelocity(timesMs: List<Long>, positions: List<Float>): Float? {
+        if (timesMs.size != positions.size || positions.size < 12) return null
+        val first = positions.size - 12
+        val count = 12
+        val t0 = timesMs[first]
+        val spanMs = timesMs.last() - t0
+        if (spanMs !in 1L..700L) return null
+
+        var meanT = 0.0
+        var meanY = 0.0
+        for (i in first until positions.size) {
+            meanT += (timesMs[i] - t0) / 1000.0
+            meanY += positions[i]
+        }
+        meanT /= count
+        meanY /= count
+
+        var covariance = 0.0
+        var variance = 0.0
+        for (i in first until positions.size) {
+            val dt = (timesMs[i] - t0) / 1000.0 - meanT
+            covariance += dt * (positions[i] - meanY)
+            variance += dt * dt
+        }
+        if (variance <= 0.0) return null
+        return (covariance / variance).toFloat()
+    }
+
+    /** Agenda o toque para o cruzamento previsto, compensando apenas o atraso do gesto. */
+    fun pingPongTapWait(timeToCenterSeconds: Float, inputLeadSeconds: Float = 0f): Float =
+        timeToCenterSeconds - inputLeadSeconds
 
     /** Só um toque da ultimate aceito pelo serviço pode armar a leitura inicial de um minigame. */
     fun shouldArmMinigame(slot: PowerSlot, gestureSent: Boolean = true): Boolean =

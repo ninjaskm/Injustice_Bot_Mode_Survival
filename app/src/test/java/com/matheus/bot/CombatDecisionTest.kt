@@ -11,10 +11,31 @@ import org.junit.Test
 class CombatDecisionTest {
     private val settings = PowerSettings(usePower1 = true, usePower2 = true, usePower3 = true, power1AfterSec = 10)
 
-    @Test fun pingPongPredictionRequestsTheTapTwentyPercentEarly() {
-        assertEquals(0.08f, CombatDecision.pingPongTapWait(0.10f), 0.0001f)
+    @Test fun arrowMinigameSendsAtLeastTwentyTwoDirectionalSwipesInSmallBatches() {
+        assertEquals(4, CombatDecision.nextArrowSwipeBatchSize(0))
+        assertEquals(4, CombatDecision.nextArrowSwipeBatchSize(16))
+        assertEquals(2, CombatDecision.nextArrowSwipeBatchSize(20))
+        assertEquals(4, CombatDecision.nextArrowSwipeBatchSize(22))
+    }
+
+    @Test fun pingPongPredictionCompensatesOnlyForGestureLatency() {
+        assertEquals(0.10f, CombatDecision.pingPongTapWait(0.10f), 0.0001f)
         assertEquals(0.0f, CombatDecision.pingPongTapWait(0.0f), 0.0001f)
-        assertEquals(-0.04f, CombatDecision.pingPongTapWait(-0.05f), 0.0001f)
+        assertEquals(-0.05f, CombatDecision.pingPongTapWait(-0.05f), 0.0001f)
+        assertEquals(0.41f, CombatDecision.pingPongTapWait(0.50f, 0.09f), 0.0001f)
+    }
+
+    @Test fun pingPongDirectionUsesTheLastTwelvePositionsAndSmoothsFrameNoise() {
+        val times = (0L..11L).map { it * 25L }
+        val wobble = listOf(0f, 0.002f, -0.001f, 0.001f, -0.002f, 0f, 0.001f, -0.001f, 0.002f, 0f, -0.001f, 0f)
+        val down = times.indices.map { 0.30f + it * 0.01f + wobble[it] }
+        val up = times.indices.map { 0.70f - it * 0.01f + wobble[it] }
+
+        assertTrue(CombatDecision.pingPongVerticalVelocity(times, down)!! > 0f)
+        assertTrue(CombatDecision.pingPongVerticalVelocity(times, up)!! < 0f)
+        assertEquals(null, CombatDecision.pingPongVerticalVelocity(times.take(11), down.take(11)))
+        assertNotNull(CombatDecision.pingPongVerticalVelocity((0L..11L).map { it * 63L }, down))
+        assertEquals(null, CombatDecision.pingPongVerticalVelocity((0L..11L).map { it * 64L }, down))
     }
 
     @Test fun power2WinsWhileAvailable() {
