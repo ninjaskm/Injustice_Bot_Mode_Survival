@@ -20,7 +20,7 @@ Na raiz do projeto, abra o PowerShell e rode:
 .\bot.ps1 start
 ```
 
-O script compila o APK de depuração, instala/atualiza no único Android autorizado pelo ADB e abre o app. Se houver mais de um dispositivo, ele pede a escolha; também aceita `-Serial <serial>`. Para usar `bot start` sem `./`, é preciso configurar uma função no perfil do PowerShell; o comando acima funciona sem essa configuração.
+O script compila o APK de depuração, instala/atualiza no único Android autorizado pelo ADB e abre o app. Se houver mais de um dispositivo, ele pede a escolha; também aceita `-Serial <serial>`. `bot.ps1 version` compara versão do projeto e versão instalada. `bot.ps1 release` incrementa `versionName` em `0.001`, aumenta `versionCode`, compila e salva o APK em Downloads; se o build falhar, restaura a versão anterior. Para usar `bot start`, `bot version` ou `bot release` sem `./`, configure uma função no perfil do PowerShell; os comandos com `.ot.ps1` funcionam sem configuração.
 
 Requisitos locais: Android SDK Platform-Tools (ADB), Gradle 8.9 disponível no cache do projeto ou no `PATH`, JDK compatível (o script seleciona JDK 21 se o encontrar) e celular/emulador autorizado no ADB. A mensagem de sucesso aparece depois que o Android confirma a instalação.
 
@@ -89,7 +89,7 @@ Há testes unitários de decisão e testes instrumentados de replay visual em `a
 | `BotAccessibilityService.kt`, `Capture.kt` | Gestos e captura da tela. |
 | `BotConfig.kt`, `MainActivity.kt` | Preferências e interface de configuração. |
 | `app/src/test`, `app/src/androidTest` | Testes de regras e replay. |
-| `bot.ps1` | Compilação, instalação e abertura por ADB. |
+| `bot.ps1` | Compilação/instalação, comparação de versões e geração de releases incrementais. |
 
 ## 7. Documentos relacionados
 
