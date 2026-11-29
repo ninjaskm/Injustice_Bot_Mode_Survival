@@ -1220,7 +1220,10 @@ class TeamSwap(
         val hits = IntArray(list.size)
         var lastFrame: Bitmap? = null
         var reads = 0
-        while (currentCoroutineContext().isActive && !isPaused() && reads < 4) {
+        // Uma oscilação isolada do OCR ou do template visual não deve apagar a leitura boa
+        // de outro quadro. Cada quadrado precisa de duas confirmações em até seis quadros;
+        // um item conhecido como errado continua invalidando imediatamente aquele quadrado.
+        while (currentCoroutineContext().isActive && !isPaused() && reads < 6) {
             val frame = cap.latestFrame()
             if (frame == null || frame.first === lastFrame) { delay(20); continue }
             lastFrame = frame.first
@@ -1232,7 +1235,11 @@ class TeamSwap(
                     (wrong == null && EquipmentArt.matches(frame.first, list[i].artKey ?: list[i].key, lay.slotX[i]))
                 // Ocupação sem nome reconhecido é inconclusiva: não autoriza sair com um possível item errado.
                 val acceptable = wrong == null && matchesExpected
-                hits[i] = if (acceptable) (hits[i] + 1).coerceAtMost(2) else (hits[i] - 1).coerceAtLeast(0)
+                hits[i] = when {
+                    wrong != null -> 0
+                    acceptable -> (hits[i] + 1).coerceAtMost(2)
+                    else -> hits[i]
+                }
             }
             if (hits.all { it >= 2 }) return true
             delay(50)

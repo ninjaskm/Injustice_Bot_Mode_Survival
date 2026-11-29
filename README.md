@@ -42,16 +42,16 @@ Valores conferidos no código em 28/11/2026:
 
 | Ação | Comportamento |
 |---|---|
-| Combo | 6 arrastos por ciclo; instalações que ainda tinham o antigo valor 4 são atualizadas para 6; cada gesto dura 100 ms; tenta espaçar os inícios em ~200 ms. |
-| Pausa entre grupos | Após 6 arrastos, pausa monitorada de 500 ms; poderes/minigame podem interrompê-la. |
-| Busca de minigame pós-poder | A janela acelerada de leitura de texto/forma dura 2 s após o toque no especial. Não executa uma ação de minigame sem identificar o gatilho e, quando aplicável, a forma. |
+| Combo | 6 arrastos por ciclo; instalações que ainda tinham o antigo valor 4 são atualizadas para 6; gesto de 160 ms, percurso horizontal longo e alternado; tenta espaçar os inícios em ~260 ms. |
+| Pausa entre grupos | Após 6 arrastos, pausa monitorada de 500 ms; só um poder pronto pode interrompê-la. |
+| Busca de minigame pós-poder | Só o clique aceito da ult arma a leitura por até 2 s; o combo espera 300 ms pela primeira classificação e cede assim que o OCR reconhece o evento. Não executa uma ação sem identificar o gatilho e, quando aplicável, a forma. |
 | Poderes | Poder 2 tem prioridade; poder 1 obedece ao temporizador configurado; ult 3 só é elegível conforme a política/caixa de configuração e a disponibilidade do slot 2. |
-| Entrada no minigame de bolinha/barra | Espera a forma aparecer; a forma da barra só interrompe o combo com contexto OCR recente de toque/barra; se não confirmar uma forma, não toca num ponto padrão às cegas. |
+| Entrada no minigame de bolinha/barra | Espera a forma aparecer; a forma da barra só é aceita com contexto OCR recente de toque/barra; se não confirmar uma forma, não toca num ponto padrão às cegas. |
 | Seta | O rastreador procura a seta observada e arrasta na direção indicada; sem seta confirmada, não faz arrasto de fallback no centro. |
-| Ping pong | Só toca quando confirma e rastreia o marcador claro; sem marcador, não envia toque. |
-| Iniciar luta | Antes de tocar em LUTAR/REPETIR, lê o número ao lado de “LUTA DE SOBREVIVENTE” no topo; se não conseguir confirmar, espera e relê sem iniciar. |
+| Ping pong | Só toca quando confirma e rastreia o marcador claro; prevê o cruzamento e agenda o toque 20% antes do tempo restante calculado. A calibração de latência preserva esse avanço; sem marcador, não envia toque. |
+| Iniciar luta | LUTAR/REPETIR reconhecido ou anel do botão confirmado pode iniciar mesmo sem ler o número. No lobby, o título indica a próxima luta; o contador de concluídas é sincronizado para uma a menos, evitando parar a meta uma rodada antes. Dois sinais visuais de equipe derrotada vetam o anel. |
 
-Os tempos são parâmetros do código, não garantias de desempenho iguais em todos os aparelhos. O combo verifica eventos e poderes entre os arrastos e durante a pausa.
+O combo consiste somente em arrastos: seis por ciclo por padrão, alternando a direção e usando um percurso de 28–36% da largura da captura. Cada gesto dura 160 ms (200 ms se o Android cancelar) e os inícios ficam espaçados em aproximadamente 260 ms. Poderes são conferidos entre arrastos e durante a pausa monitorada de 500 ms após cada grupo. Após um clique aceito da ult, o bot espera até 300 ms pelo reconhecimento e mantém a leitura ativa por até 2 s; se o evento for reconhecido durante o combo, interrompe os arrastos para executá-lo. Os tempos são parâmetros do código, não garantias de desempenho iguais em todos os aparelhos.
 
 ## 4. Reconhecimento e montagem dos times
 
@@ -61,7 +61,7 @@ O modo de reconhecimento usa arte primeiro e valida rapidamente o nome por OCR. 
 
 ### Equipamentos
 
-A busca tenta reconhecer primeiro a imagem do equipamento e usa OCR/texto como confirmação ou fallback. Confere o nome antes de arrastar e valida os quadrados equipados depois. O movimento de procura da lista de equipamentos foi aumentado em 15% sobre a duração-base atual (240 ms); a velocidade percebida ainda depende do aparelho e da lista.
+A busca tenta reconhecer primeiro a imagem do equipamento e usa OCR/texto como confirmação ou fallback. Confere o nome antes de arrastar. Na confirmação final, cada um dos três quadrados precisa de duas leituras positivas em até seis quadros; uma leitura negativa isolada não apaga as positivas, mas um nome reconhecido como outro item zera a confirmação daquele quadrado. Se a validação continuar inconclusiva, o fluxo volta à busca e tenta novamente. O movimento de procura da lista de equipamentos foi aumentado em 15% sobre a duração-base atual (240 ms); a velocidade percebida ainda depende do aparelho e da lista.
 
 ### Times configurados no código
 
@@ -95,5 +95,6 @@ Há testes unitários de decisão e testes instrumentados de replay visual em `a
 
 - [CONTEXTO.md](CONTEXTO.md): regras estáveis e referência a imagens externas.
 - [PLANO_PERFORMANCE.md](PLANO_PERFORMANCE.md): estado de implementação, validação e próximas melhorias.
+- [MAPA_CICLOS_E_ERROS.md](MAPA_CICLOS_E_ERROS.md): diagramas do ciclo de combate, navegação e recuperação de erros.
 
 Se houver divergência, o código é a fonte de verdade para o comportamento executado; confirme qualquer mudança nos arquivos indicados na seção 6.
