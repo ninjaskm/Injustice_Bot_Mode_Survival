@@ -44,10 +44,10 @@ Valores conferidos no código em 28/11/2026:
 |---|---|
 | Combo | 6 arrastos por ciclo; instalações que ainda tinham o antigo valor 4 são atualizadas para 6; gesto de 160 ms, percurso horizontal longo e alternado; tenta espaçar os inícios em ~260 ms. |
 | Pausa entre grupos | Após 6 arrastos, pausa monitorada de 500 ms; só um poder pronto pode interrompê-la. |
-| Busca de minigame pós-poder | O clique aceito da ult abre uma janela OCR de até 15 s e o combo aguarda até 700 ms pela primeira leitura. Cada executor confirma sua forma antes de tocar/arrastar; durante o primeiro minigame, um segundo tipo precisa aparecer em duas capturas para ser encaminhado. |
+| Busca de minigame pós-poder | Após a ult, procura o aviso por OCR e confirma seta/bolinha/barra também pela forma em duas capturas; pingue-pongue também pode ser reconhecido pelo marcador em movimento. Percentual de dano não classifica minigame. Mantém a busca por até 15 s; um segundo tipo encadeado exige duas capturas. |
 | Poderes | Poder 2 tem prioridade; poder 1 obedece ao temporizador configurado; ult 3 só é elegível conforme a política/caixa de configuração e a disponibilidade do slot 2. |
 | Entrada no minigame de bolinha/barra | Espera a forma aparecer; a forma da barra só é aceita com contexto OCR recente de toque/barra; se não confirmar uma forma, não toca num ponto padrão às cegas. |
-| Seta | O rastreador procura a seta observada e arrasta na direção indicada; sem seta confirmada, não faz arrasto de fallback no centro. |
+| Seta | O rastreador procura a seta pelo OCR ou por duas detecções visuais estáveis e arrasta na direção indicada; sem seta confirmada, não faz arrasto de fallback no centro. |
 | Ping pong | Só toca quando confirma e rastreia o marcador claro; prevê o cruzamento e compensa apenas o atraso de entrada medido. Sem marcador suficiente para estimar o movimento, não envia toque. |
 | Iniciar luta | LUTAR/REPETIR reconhecido ou anel do botão confirmado pode iniciar mesmo sem ler o número. No lobby, o título indica a próxima luta; o contador de concluídas é sincronizado para uma a menos, evitando parar a meta uma rodada antes. Dois sinais visuais de equipe derrotada vetam o anel. |
 

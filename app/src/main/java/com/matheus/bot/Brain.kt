@@ -104,6 +104,22 @@ class Brain(
     @Volatile private var evCandidateKind: MiniGameKind? = null
     @Volatile private var evCandidateAt = 0L
     @Volatile private var activeMiniKind: MiniGameKind? = null
+    /** Fallback visual pós-ult: distingue seta/anel mesmo quando o OCR não lê a instrução. */
+    @Volatile private var visualMiniKind: MiniGameKind? = null
+    @Volatile private var visualMiniAt = 0L
+    private var visualCandidateKind: MiniGameKind? = null
+    private var visualCandidateAt = 0L
+    private var visualCandidateX = 0f
+    private var visualCandidateY = 0f
+    private var visualCandidateDx = 0
+    private var visualCandidateDy = 0
+    private var lastVisualProbeAt = 0L
+    private var visualPingReader: Heur.PingProfileReader? = null
+    private val visualPingBackground = FloatArray(160) { 1f }
+    private var visualPingPreviousY: Float? = null
+    private var visualPingOriginY: Float? = null
+    private var visualPingPreviousAt = 0L
+    private var visualPingMotionCount = 0
     @Volatile private var evBlockUntil = 0L
     /** Quadros anteriores ao último especial não podem disparar nem sobrescrever a leitura do minigame atual. */
     @Volatile private var evAfter = 0L
@@ -346,6 +362,7 @@ class Brain(
         say("Parado há 8s. Relendo a tela (tentativa $stuckN)...")
         last = null; deadVotes = 0; unknown = 0; detailTaps = 0
         evScreen = null; evCandidateKind = null; evCandidateAt = 0L
+        visualMiniKind = null; visualCandidateKind = null
         evBlockUntil = 0L; chainEv = false; barConfirmed = null; barSeen = null
         val before = BotAccessibilityService.lastGestureAt
         if (snap.isCombat()) combatTick(bmp, snap, g) else menuTick(bmp, g)
@@ -953,56 +970,60 @@ class Brain(
         val w = bmp.width
         val h = bmp.height
 
-        // Mini-evento: o texto do canto superior direito diz qual é. A leitura (OCR) roda em segundo plano
-        // para não interromper o combo; aqui só consumimos o último resultado.
+        // Evento do minigame: OCR ou forma visual confirmada após a ultimate. O percentual de dano não participa da decisão.
         scanEvent(bmp)
-        val ev = evScreen
-        if (ev != null && now() - evAt < 1500 && now() >= evBlockUntil) {
+        val ev = evScreen?.takeIf { now() - evAt in 0L..1500L }
+        val textKind = ev?.let(::miniOf)
+        val visualKind = visualMiniKind?.takeIf { now() - visualMiniAt in 0L..1200L }
+        // Texto ou movimento da agulha identifica pingue-pongue; formas estáveis resolvem seta/bolinha sem depender do OCR.
+        val kind = if (textKind == MiniGameKind.PING_PONG) textKind else visualKind ?: textKind
+        if (kind != null && now() >= evBlockUntil) {
+            android.util.Log.d("Brain", "Minigame confirmado: $kind (${if (textKind == kind) "OCR" else "forma visual"})")
             evScreen = null
             evCandidateKind = null
             evCandidateAt = 0L
-            val kind = miniOf(ev)
-            if (kind != null) {
-                miniClassificationUntil = 0L
-                confirmTimedPowerUse(pendingPowerTapAt.get())
-                miniNow = kind.name
-                debugCurrentScreen = when (kind) {
-                    MiniGameKind.PING_PONG -> "Minigame: ping pong"
-                    MiniGameKind.SETA -> "Minigame: seta"
-                    MiniGameKind.TOQUE -> "Minigame: bolinha"
-                    MiniGameKind.BARRA -> "Minigame: barra"
-                }
-                trying("Executando minigame ${kind.name.lowercase()}")
-                activeMiniKind = kind
-                watcherHold = true
-                val acted: Boolean = try {
-                    when (CombatDecision.minigameRoute(kind)) {
-                        MiniGameRoute.PING_PONG -> { say("Minigame: ping pong"); pingPong(g, w, h) }
-                        MiniGameRoute.ARROW_SWIPE -> { say("Minigame: seta"); swipeEvent(g) }
-                        MiniGameRoute.TOUCH_SHAPE -> touchGame(g, w, h, preferBar = false)
-                        MiniGameRoute.BAR_SHAPE -> {
-                            if (evDebug < 3) { saveDebug(bmp, "evento_barra"); evDebug++ }
-                            touchGame(g, w, h, preferBar = true)
-                        }
-                    }
-                } finally {
-                    watcherHold = false; miniNow = ""; activeMiniKind = null
-                    debugCurrentScreen = "Combate"
-                }
-                if (paused) return
-                Session.inc("mini_${kind.name}_" + if (acted) "ok" else "falso")
-                // Se o texto disparou mas o minigame NÃO existia (a forma não apareceu), bloqueia por 3 s: antes o bloqueio era de
-                // 0,4 s e o mesmo texto falso voltava a interromper o combo depois de 1 arrasto, sem parar (combo "do zero" toda hora).
-                // Com minigame de verdade: bloqueio curto só para o mesmo texto não disparar de novo logo que ele acaba.
-                evBlockUntil = when {
-                    chainEv -> 0L
-                    !acted -> now() + 3000
-                    kind == MiniGameKind.PING_PONG -> 0L
-                    else -> now() + 400
-                }
-                chainEv = false
-                return
+            visualMiniKind = null
+            visualCandidateKind = null
+            visualPingReader = null
+            java.util.Arrays.fill(visualPingBackground, 1f)
+            visualPingPreviousY = null; visualPingOriginY = null
+            visualPingPreviousAt = 0L; visualPingMotionCount = 0
+            miniClassificationUntil = 0L
+            confirmTimedPowerUse(pendingPowerTapAt.get())
+            miniNow = kind.name
+            debugCurrentScreen = when (kind) {
+                MiniGameKind.PING_PONG -> "Minigame: ping pong"
+                MiniGameKind.SETA -> "Minigame: seta"
+                MiniGameKind.TOQUE -> "Minigame: bolinha"
+                MiniGameKind.BARRA -> "Minigame: barra"
             }
+            trying("Executando minigame ${kind.name.lowercase()}")
+            activeMiniKind = kind
+            watcherHold = true
+            val acted: Boolean = try {
+                when (CombatDecision.minigameRoute(kind)) {
+                    MiniGameRoute.PING_PONG -> { say("Minigame: ping pong"); pingPong(g, w, h) }
+                    MiniGameRoute.ARROW_SWIPE -> { say("Minigame: seta"); swipeEvent(g) }
+                    MiniGameRoute.TOUCH_SHAPE -> touchGame(g, w, h, preferBar = false)
+                    MiniGameRoute.BAR_SHAPE -> {
+                        if (evDebug < 3) { saveDebug(bmp, "evento_barra"); evDebug++ }
+                        touchGame(g, w, h, preferBar = true)
+                    }
+                }
+            } finally {
+                watcherHold = false; miniNow = ""; activeMiniKind = null
+                debugCurrentScreen = "Combate"
+            }
+            if (paused) return
+            Session.inc("mini_${kind.name}_" + if (acted) "ok" else "falso")
+            evBlockUntil = when {
+                chainEv -> 0L
+                !acted -> now() + 3000
+                kind == MiniGameKind.PING_PONG -> 0L
+                else -> now() + 400
+            }
+            chainEv = false
+            return
         }
 
         // Gatilho pela FORMA (só a barra de encher), para quando o texto do evento já sumiu ou o OCR não leu: círculo pequeno
@@ -1020,11 +1041,15 @@ class Brain(
             if (barDebug < 3) { saveDebug(bmp, "barra_ok"); barDebug++ }
             say("Minigame: barra")
             miniNow = "BARRA"
+            debugCurrentScreen = "Minigame: barra"
             // O rótulo OCR pode continuar dizendo TOQUE RÁPIDO enquanto a forma confirma que é a barra.
             activeMiniKind = evScreen?.let(::miniOf) ?: MiniGameKind.BARRA
             watcherHold = true
             Session.inc("mini_BARRA_forma")
-            try { mash(g, w, h, bc) } finally { watcherHold = false; miniNow = ""; activeMiniKind = null }
+            try { mash(g, w, h, bc) } finally {
+                watcherHold = false; miniNow = ""; activeMiniKind = null
+                debugCurrentScreen = "Combate"
+            }
             evBlockUntil = if (chainEv) 0L else now() + 1500
             chainEv = false
             return
@@ -1071,6 +1096,12 @@ class Brain(
             evAt = 0L
             evCandidateKind = null
             evCandidateAt = 0L
+            visualMiniKind = null
+            visualCandidateKind = null
+            visualPingReader = null
+            java.util.Arrays.fill(visualPingBackground, 1f)
+            visualPingPreviousY = null; visualPingOriginY = null
+            visualPingPreviousAt = 0L; visualPingMotionCount = 0
             lastEvCheck = 0L
             evAfter = now()
             evBlockUntil = 0L
@@ -1171,8 +1202,10 @@ class Brain(
 
     /** Um segundo tipo confirmado durante a execução interrompe o minigame atual para executá-lo em seguida. */
     private fun chainedMiniGameReady(): Boolean {
-        val event = evScreen?.takeIf { now() - evAt in 0L..1500L } ?: return false
-        val kind = miniOf(event) ?: return false
+        val event = evScreen?.takeIf { now() - evAt in 0L..1500L }
+        val textKind = event?.let(::miniOf)
+        val visualKind = visualMiniKind?.takeIf { now() - visualMiniAt in 0L..1200L }
+        val kind = if (textKind == MiniGameKind.PING_PONG) textKind else visualKind ?: textKind ?: return false
         if (kind == activeMiniKind) return false
         chainEv = true
         return true
@@ -1232,8 +1265,9 @@ class Brain(
     private fun miniGameReadyAfterUlt(): Boolean {
         val allowedWindow = now() < evWindowUntil && now() >= evBlockUntil
         val eventReady = evScreen?.let { now() - evAt in 0L..1500L && miniOf(it) != null } == true
+        val visualReady = visualMiniKind != null && now() - visualMiniAt in 0L..1200L
         val barReady = barConfirmed != null && now() - barConfirmedAt in 0L..800L
-        return CombatDecision.shouldYieldComboForMinigame(allowedWindow, eventReady, barReady)
+        return CombatDecision.shouldYieldComboForMinigame(allowedWindow, eventReady || visualReady, barReady)
     }
 
     /**
@@ -1352,6 +1386,7 @@ class Brain(
                     PowerObservation.fromHeuristicArray(Heur.power(b, th, 0.04))
                 }
                 if (p != null) perceived = Perceived(fr.second, p)
+                watchVisualMiniGame(b)
                 watchBar(b)
                 if (cfg.record) record(b, fr.second, dataDir)
             } catch (e: Exception) {
@@ -1363,19 +1398,90 @@ class Brain(
         }
     }
 
-    /** Forma da barra de encher: confirma com 2 leituras seguidas (< 0,7 s) praticamente no mesmo ponto, como antes fazia o combatTick. */
+    /** Classifica seta e bolinha pela forma após a ultimate, mesmo se o texto da instrução escapar ao OCR. */
+    private fun watchVisualMiniGame(b: Bitmap) {
+        val n = now()
+        if (n >= evWindowUntil || n < evAfter || n < evBlockUntil || n - lastVisualProbeAt < 50L) return
+        if (visualMiniKind != null) return
+        if (activeMiniKind == null && evScreen?.let { n - evAt in 0L..1500L && miniOf(it) != null } == true) return
+        lastVisualProbeAt = n
+
+        val arrow = Heur.arrowFast(b)
+        if (arrow != null) {
+            confirmVisualMiniGame(MiniGameKind.SETA, arrow.cx, arrow.cy, arrow.dx, arrow.dy)
+            return
+        }
+        val ball = detectBall(b)
+        if (ball != null && ball.x in 0.42f..0.82f && ball.y in 0.25f..0.78f) {
+            confirmVisualMiniGame(MiniGameKind.TOQUE, ball.x, ball.y, 0, 0)
+            return
+        }
+        watchVisualPingPong(b, n)
+        if (n - visualCandidateAt > 300L) visualCandidateKind = null
+    }
+
+    /** Pingue-pongue sem OCR: só confirma quando o marcador realmente se desloca pela coluna da ampulheta. */
+    private fun watchVisualPingPong(b: Bitmap, at: Long) {
+        if (activeMiniKind == MiniGameKind.PING_PONG || visualMiniKind != null) return
+        val reader = visualPingReader ?: Heur.PingProfileReader(b, visualPingBackground.size).also { visualPingReader = it }
+        val profile = reader.read(b)
+        val y = pingMarker(profile, visualPingBackground)
+        for (i in profile.indices) if (profile[i] < visualPingBackground[i]) visualPingBackground[i] = profile[i]
+        if (y == null) {
+            if (at - visualPingPreviousAt > 700L) visualPingMotionCount = 0
+            return
+        }
+        val previous = visualPingPreviousY
+        if (previous != null && at - visualPingPreviousAt in 25L..700L && kotlin.math.abs(y - previous) >= 0.018f) {
+            visualPingMotionCount++
+            val origin = visualPingOriginY ?: previous.also { visualPingOriginY = it }
+            if (visualPingMotionCount >= 2 && kotlin.math.abs(y - origin) >= 0.035f) {
+                visualMiniKind = MiniGameKind.PING_PONG
+                visualMiniAt = at
+                visualPingMotionCount = 0
+            }
+        } else if (at - visualPingPreviousAt > 700L) {
+            visualPingOriginY = y
+            visualPingMotionCount = 0
+        }
+        visualPingPreviousY = y
+        visualPingPreviousAt = at
+    }
+
+    /** Mantém o detector do replay como fallback se ballFast perder o anel na captura do aparelho. */
+    private fun detectBall(b: Bitmap): PointF? {
+        Heur.ballFast(b)?.let { return it }
+        val snap = Heur.snap(b)
+        return try { snap.ball() } finally { snap.release() }
+    }
+
+    /** Exige duas formas próximas para não confundir clarões de ataque com o alvo estável do minigame. */
+    private fun confirmVisualMiniGame(kind: MiniGameKind, x: Float, y: Float, dx: Int, dy: Int) {
+        val n = now()
+        if (kind == activeMiniKind) { visualCandidateKind = null; return }
+        val same = visualCandidateKind == kind && n - visualCandidateAt in 50L..700L &&
+            visualCandidateDx == dx && visualCandidateDy == dy &&
+            kotlin.math.abs(visualCandidateX - x) < 0.10f && kotlin.math.abs(visualCandidateY - y) < 0.10f
+        if (same) {
+            visualMiniKind = kind
+            visualMiniAt = n
+            visualCandidateKind = null
+            visualCandidateAt = 0L
+            return
+        }
+        visualCandidateKind = kind
+        visualCandidateAt = n
+        visualCandidateX = x
+        visualCandidateY = y
+        visualCandidateDx = dx
+        visualCandidateDy = dy
+    }
+
+    /** Forma da barra de encher: confirma 2 leituras no mesmo ponto (< 0,7 s), sem exigir sucesso do OCR. */
     private fun watchBar(b: Bitmap) {
         if (!(cfg.barGame && now() >= evBlockUntil && now() < evWindowUntil && now() - lastShape > 50)) return
         lastShape = now()
-        // A forma sozinha não pode parar o combo: brilho de ataque e a ponta da seta imitam o círculo/haste.
-        // Só procura a barra quando o OCR recente já identificou um evento de toque/barra; seta e ping pong ficam fora.
-        val event = evScreen?.takeIf { now() - evAt in 0L..1500L }
-        val eventKind = event?.let(::miniOf)
-        if (eventKind != MiniGameKind.TOQUE && eventKind != MiniGameKind.BARRA) {
-            barSeen = null
-            barConfirmed = null
-            return
-        }
+        // Confirma pela própria forma, sem depender do OCR do aviso. A janela pós-ult e o veto da seta limitam falsos positivos.
         val s = Heur.snap(b)
         val bp = try { s.barCircle() } finally { s.release() }
         // Como segundo veto, confira a seta azul antes de classificar a forma como barra.
@@ -1480,9 +1586,10 @@ class Brain(
         while (currentCoroutineContext().isActive && !paused && now() < end) {
             val bmp = cap.latest() ?: break
             scanEvent(bmp)
+            watchVisualMiniGame(bmp)
             if (chainedMiniGameReady()) break
             // Usa o detector de alta resolução, que refina o centro do anel pela mira branca.
-            val p = Heur.ballFast(bmp)
+            val p = detectBall(bmp)
             if (p != null) { lastPt = p; misses = 0; seen = true } else misses++
             if (seen && misses >= 5) break
             if (!seen && now() - t0 > 3200) break
@@ -1507,6 +1614,7 @@ class Brain(
             val detected = Heur.arrowFast(bmp)   // recorta antes de converter: bem mais leve que o quadro todo
             // Se o OCR reconhecer outro minigame encadeado (como ARREMESSAR), para os arrastos e devolve o controle.
             scanEvent(bmp)
+            watchVisualMiniGame(bmp)
             val evx = evScreen
             val nextKind = evx?.takeIf { evAt > t0 + 200 && now() - evAt in 0L..1500L }?.let(::miniOf)
             if (nextKind != null && nextKind != MiniGameKind.SETA) { chainEv = true; break }
@@ -1561,6 +1669,7 @@ class Brain(
                 val b = cap.latest()
                 if (b != null) {
                     scanEvent(b)
+                    watchVisualMiniGame(b)
                     if (chainedMiniGameReady()) break
                     val s = Heur.snap(b)
                     val p = try { s.barCircle() } finally { s.release() }
@@ -1616,6 +1725,7 @@ class Brain(
             Perf.gap("ping_gap")
             val tf = fr.second   // horário REAL da captura do quadro (ms) quando o carimbo é confiável; senão, o de agora
             scanEvent(b, tf)
+            watchVisualMiniGame(b)
             if (chainedMiniGameReady()) break
             val reader = profileReader ?: Heur.PingProfileReader(b, n).also { profileReader = it }
             val prof = Perf.time("ping_profile_vertical") { reader.read(b) }
@@ -1744,11 +1854,12 @@ class Brain(
     /**
      * Os minigames da BOLINHA e da BARRA podem aparecer com texto parecido (os dois são de tocar rápido), então o texto não
      * decide qual é. Quem decide é a FORMA, lida no quadro: círculo com a barra vertical em cima = BARRA; círculo solto (que
-     * não é o da barra) = BOLINHA. Espera até 2,5 s a forma aparecer. Se nada aparecer e o gatilho foi genérico, toca no ponto da barra.
+     * não é o da barra) = BOLINHA. Dá até 2,2 s para a forma aparecer, como no fluxo validado pelos replays visuais.
      */
     private suspend fun touchGame(g: BotAccessibilityService, w: Int, h: Int, preferBar: Boolean): Boolean {
         val t0 = now()
-        val waitMs = if (preferBar) 300L else 400L   // prioriza resposta rápida; a forma confirma bolinha versus barra
+        // Reaproveita a janela dos commits com replay visual: a animação pode demorar a mostrar a forma após o texto.
+        val waitMs = if (preferBar) 600L else 2200L
         while (currentCoroutineContext().isActive && !paused && now() - t0 < waitMs) {
             val b = cap.latest()
             if (b != null) {
@@ -1757,12 +1868,18 @@ class Brain(
                 var ballPt: PointF? = null
                 try {
                     bar = s.barCircle()
-                    if (bar == null) ballPt = s.ball()   // ball() já ignora o círculo da barra
+                    if (bar == null) ballPt = Heur.ballFast(b) ?: s.ball()   // Snap.ball é fallback do replay
                 } finally { s.release() }
-                if (bar != null && cfg.barGame) { say("Minigame: barra"); mash(g, w, h, bar); return true }
-                if (ballPt != null) { say("Minigame: bolinha"); ball(g, w, h); return true }
+                if (bar != null && cfg.barGame) {
+                    say("Minigame: barra"); miniNow = "BARRA"; debugCurrentScreen = "Minigame: barra"
+                    mash(g, w, h, bar); return true
+                }
+                if (ballPt != null) {
+                    say("Minigame: bolinha"); miniNow = "TOQUE"; debugCurrentScreen = "Minigame: bolinha"
+                    ball(g, w, h); return true
+                }
             }
-            delay(12)
+            delay(30)
         }
         // Antes, se só o texto disparou e a forma não apareceu, o bot tocava 4 s às cegas no ponto padrão (travava o combo em falso
         // alarme). Agora sem forma = não é minigame: não toca em nada.
