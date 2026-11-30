@@ -382,7 +382,8 @@ class Brain(
 
     private fun enter(sc: Sc) {
         if (sc == last) return
-        if (sc != Sc.LOBBY_VIVO) {
+        // Uma leitura transitória como DESCONHECIDA não cancela a tentativa de número já armada no lobby.
+        if (sc != Sc.LOBBY_VIVO && sc != Sc.DESCONHECIDA) {
             fightNumberWaitStartedAt = 0L
             stopLobbyNumberVision()
         }
@@ -535,8 +536,15 @@ class Brain(
         lobbyNumberVisionJob = scope.launch(Dispatchers.Default) {
             var previous: Int? = null
             var consecutive = 0
+            var lastFrame: Bitmap? = null
             while (isActive && !paused && now() < deadline) {
-                val frame = cap.latest() ?: seedFrame
+                val captured = cap.latestFrame()
+                val frame = captured?.first ?: seedFrame
+                if (frame === lastFrame) {
+                    delay(20L)
+                    continue
+                }
+                lastFrame = frame
                 val number = readFightNumberImage(frame)
                 if (number != null && number == previous) consecutive++ else consecutive = if (number == null) 0 else 1
                 previous = number
@@ -546,7 +554,7 @@ class Brain(
                     android.util.Log.d("Brain", "Número da próxima luta $number reconhecido pela imagem do cabeçalho")
                     return@launch
                 }
-                delay(120L)
+                delay(40L)
             }
         }
     }
@@ -954,11 +962,13 @@ class Brain(
         if (!strongDead && (buttonLabel != null || visibleRing)) enter(Sc.LOBBY_VIVO)
         if (!strongDead && (buttonLabel != null || visibleRing)) {
             if (fightNumberWaitStartedAt == 0L) fightNumberWaitStartedAt = now()
-            if (now() - fightNumberWaitStartedAt < 4000L) startLobbyNumberVision(bmp)
             val imageRound = lobbyImageRound?.takeIf { now() - lobbyImageRoundAt < 1500L }
             if (imageRound != null) {
                 round = applyFightNumber(imageRound)
                 stopLobbyNumberVision()
+            } else if (now() - fightNumberWaitStartedAt < 4000L) {
+                // Consome qualquer resultado pronto antes de iniciar outro leitor, pois iniciar limpa o valor anterior.
+                startLobbyNumberVision(bmp)
             }
         } else {
             fightNumberWaitStartedAt = 0L

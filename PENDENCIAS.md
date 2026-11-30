@@ -1,6 +1,6 @@
 # Estado e pendências do bot
 
-Checkpoint de referência: **v0.165**, conforme o APK gerado em 29/11/2026. Os itens abaixo refletem o comportamento relatado pelo usuário; ainda precisam de validação em jogo após cada correção.
+Checkpoint de referência: **v0.166**, conforme o APK gerado em 29/11/2026. Os itens abaixo refletem o comportamento relatado pelo usuário; ainda precisam de validação em jogo após cada correção.
 
 ## Funcionando segundo o usuário
 
@@ -21,4 +21,4 @@ Checkpoint de referência: **v0.165**, conforme o APK gerado em 29/11/2026. Os i
 - **Minigames:** a espera fixa de classificação após o toque no poder caiu de 700 ms para 350 ms; OCR continua acontecendo em paralelo e pode interromper antes se reconhecer o aviso. Validar se reduziu o atraso sem retomar o combo cedo demais.
 - **Temporizador do especial:** contagem exibida ou medida ainda falha.
 - **Ping pong:** reconhecido, mas não executa como esperado.
-- **Número da luta:** leitura falha ou às vezes nem é tentada; verificar captura, classificação do lobby e atualização do contador.
+- **Número da luta:** corrigida a corrida que apagava o resultado visual pronto antes de consumi-lo; leituras agora exigem três quadros novos e uma classificação transitória como DESCONHECIDA não cancela a janela armada no lobby. Validar em jogo, inclusive lutas 10–13.
