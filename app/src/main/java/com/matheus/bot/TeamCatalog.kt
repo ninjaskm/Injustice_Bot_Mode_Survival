@@ -74,7 +74,7 @@ internal object TeamCatalog {
     )
 
     val equip2 = listOf(
-        listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
+        listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Capacete Divino do Quarto Mundo", "DIVINO"),
             gear("Traje do Caçador de Marte", "CACADOR")),
         listOf(gear("Rifle Personalizado", "PERSONALIZADO", artKey = "RIFLE"), gear("Kama do Reino Inferior", "KAMA"),
             gear("Estrela da Manhã de Metal Enésimo", "MANHA")),
