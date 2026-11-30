@@ -7,8 +7,10 @@ import android.content.pm.PackageManager
 import android.util.Log
 import android.content.ComponentName
 import android.content.Intent
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -74,7 +76,13 @@ class MainActivity : ComponentActivity() {
         refreshPermissionButtons()
         btn("3) Iniciar captura") {
             val mpm = getSystemService(MediaProjectionManager::class.java)
-            projLauncher.launch(mpm.createScreenCaptureIntent())
+            val captureIntent = if (Build.VERSION.SDK_INT >= 34) {
+                // Android 14+: pede o display inteiro para não abrir a escolha de janela de aplicativo.
+                mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+            } else {
+                mpm.createScreenCaptureIntent()
+            }
+            projLauncher.launch(captureIntent)
         }
         pauseBtn = btn("") {
             val s = BotService.instance
@@ -100,7 +108,7 @@ class MainActivity : ComponentActivity() {
         val eArtMode = num(cfg.artMode)
         label("Arte: aceitar a partir de (%, padrão 50)")
         val eArtAccept = num(cfg.artAccept)
-        label("Montagem de times: segundos arrastando para um lado antes de inverter (3 a 120; padrão 17)")
+        label("Montagem de times: segundos arrastando para um lado antes de inverter (3 a 120; padrão 25)")
         val ePhase = num(cfg.phaseSec)
         label("Equipamentos: segundos arrastando para um lado antes de inverter (3 a 120; padrão 25)")
         val eEquipmentPhase = num(cfg.equipmentPhaseSec)
@@ -119,7 +127,7 @@ class MainActivity : ComponentActivity() {
             cfg.captureScalePct = (eCap.text.toString().toIntOrNull() ?: 100).coerceIn(30, 100)
             cfg.artMode = (eArtMode.text.toString().toIntOrNull() ?: 2).coerceIn(0, 2)
             cfg.artAccept = (eArtAccept.text.toString().toIntOrNull() ?: 50).coerceIn(10, 99)
-            cfg.phaseSec = (ePhase.text.toString().toIntOrNull() ?: 17).coerceIn(3, 120)
+            cfg.phaseSec = (ePhase.text.toString().toIntOrNull() ?: 25).coerceIn(3, 120)
             cfg.equipmentPhaseSec = (eEquipmentPhase.text.toString().toIntOrNull() ?: 25).coerceIn(3, 120)
             cfg.usePower1 = cPower1.isChecked
             cfg.usePower2 = cPower2.isChecked

@@ -11,11 +11,8 @@ import org.junit.Test
 class CombatDecisionTest {
     private val settings = PowerSettings(usePower1 = true, usePower2 = true, usePower3 = true, power1AfterSec = 10)
 
-    @Test fun arrowMinigameSendsAtLeastTwentyTwoDirectionalSwipesInSmallBatches() {
-        assertEquals(4, CombatDecision.nextArrowSwipeBatchSize(0))
-        assertEquals(4, CombatDecision.nextArrowSwipeBatchSize(16))
-        assertEquals(2, CombatDecision.nextArrowSwipeBatchSize(20))
-        assertEquals(4, CombatDecision.nextArrowSwipeBatchSize(22))
+    @Test fun arrowMinigameTargetsThirtyIndividualSwipes() {
+        assertEquals(30, CombatDecision.MIN_ARROW_SWIPES)
     }
 
     @Test fun pingPongPredictionCompensatesOnlyForGestureLatency() {
@@ -97,15 +94,15 @@ class CombatDecisionTest {
         )
         assertTrue(CombatDecision.shouldArmMinigame(PowerSlot.ULT, gestureSent = true))
         assertFalse(CombatDecision.shouldArmMinigame(PowerSlot.ULT, gestureSent = false))
-        assertFalse(CombatDecision.shouldArmMinigame(PowerSlot.SECOND, gestureSent = true))
-        assertFalse(CombatDecision.shouldArmMinigame(PowerSlot.FIRST, gestureSent = true))
+        assertTrue(CombatDecision.shouldArmMinigame(PowerSlot.SECOND, gestureSent = true))
+        assertTrue(CombatDecision.shouldArmMinigame(PowerSlot.FIRST, gestureSent = true))
 
         for (case in cases) {
             val event = Screen(case.prompt.split(' ').map { Word(it, 0.7f, 0.2f, 0.1f, 0.05f) })
             val detected = CombatDecision.minigame(event, allowGenericBar = true)
             assertEquals("Classificação para ${case.prompt}", case.kind, detected)
             assertEquals("Rota de execução para ${case.kind}", case.route, CombatDecision.minigameRoute(detected!!))
-            assertTrue("A janela pós-ult deve ler ${case.kind}",
+            assertTrue("A janela após um poder deve ler ${case.kind}",
                 CombatDecision.shouldScanMinigame(recentPower = true, minigameInProgress = false))
             assertTrue("O combo deve ceder a ${case.kind}",
                 CombatDecision.shouldYieldComboForMinigame(true, eventRecognized = true, barConfirmed = false))

@@ -38,20 +38,19 @@ Na tela “CRIE SUA EQUIPE”, o bot arrasta os três personagens e toca no lado
 
 ## 3. Combate e tempos atuais
 
-Valores conferidos no código em 28/11/2026:
+Referência do código da **v0.160**:
 
 | Ação | Comportamento |
 |---|---|
-| Combo | 6 arrastos por ciclo; instalações que ainda tinham o antigo valor 4 são atualizadas para 6; gesto de 160 ms, percurso horizontal longo e alternado; tenta espaçar os inícios em ~260 ms. |
-| Pausa entre grupos | Após 6 arrastos, pausa monitorada de 500 ms; só um poder pronto pode interrompê-la. |
-| Busca de minigame pós-poder | Após a ult, procura o aviso por OCR e confirma seta/bolinha/barra também pela forma em duas capturas; pingue-pongue também pode ser reconhecido pelo marcador em movimento. Percentual de dano não classifica minigame. Mantém a busca por até 15 s; um segundo tipo encadeado exige duas capturas. |
-| Poderes | Poder 2 tem prioridade; poder 1 obedece ao temporizador configurado; ult 3 só é elegível conforme a política/caixa de configuração e a disponibilidade do slot 2. |
-| Entrada no minigame de bolinha/barra | Espera a forma aparecer; a forma da barra só é aceita com contexto OCR recente de toque/barra; se não confirmar uma forma, não toca num ponto padrão às cegas. |
-| Seta | O rastreador procura a seta pelo OCR ou por duas detecções visuais estáveis e arrasta na direção indicada; sem seta confirmada, não faz arrasto de fallback no centro. |
-| Ping pong | Só toca quando confirma e rastreia o marcador claro; prevê o cruzamento e compensa apenas o atraso de entrada medido. Sem marcador suficiente para estimar o movimento, não envia toque. |
-| Iniciar luta | LUTAR/REPETIR reconhecido ou anel do botão confirmado pode iniciar mesmo sem ler o número. No lobby, o título indica a próxima luta; o contador de concluídas é sincronizado para uma a menos, evitando parar a meta uma rodada antes. Dois sinais visuais de equipe derrotada vetam o anel. |
+| Combo | 8 arrastos individuais por ciclo de 2 s; cada arrasto dura 180 ms, começa a cada 250 ms e vai da direita para a esquerda. Não agrupa gestos e não repete um arrasto cancelado pelo Android. |
+| Interrupções do combo | Confere poderes entre gestos; sondagens pequenas procuram Zona Fantasma e AVANÇAR a cada 150 ms. |
+| Bolinha | Até 3,3 s; toque de 4 ms, intervalo de 1 ms e atualização da posição a cada ~20 ms. |
+| Barra | Até 3,3 s; toque de 4 ms, intervalo de 1 ms e conferência da forma a cada ~20 ms. |
+| Seta | Até 3,3 s; arrasto de 15 ms, intervalo de 2 ms, leitura a cada ~20 ms e mínimo de 33 arrastos. |
+| Ping pong | Até 4 s; acompanha cada quadro novo capturado e tenta prever o cruzamento do marcador. |
+| Número da luta | Usa moldes visuais do número no título; precisa de três leituras concordantes. Se não houver confiança em até 4 s, o ciclo normal prossegue sem atualizar o contador pelo palpite. |
 
-O combo consiste somente em arrastos: seis por ciclo por padrão, alternando a direção e usando um percurso de 28–36% da largura da captura. Cada gesto dura 160 ms (200 ms se o Android cancelar) e os inícios ficam espaçados em aproximadamente 260 ms. Poderes são conferidos entre arrastos e durante a pausa monitorada de 500 ms após cada grupo. Após um clique aceito da ult, o bot aguarda até 700 ms pela primeira leitura OCR e mantém a leitura ativa por até 15 s. O executor confirma visualmente a forma antes de agir; se outro tipo for confirmado em duas capturas durante o primeiro minigame, interrompe o gesto atual e encaminha o próximo. Os tempos são parâmetros do código, não garantias de desempenho iguais em todos os aparelhos.
+Os tempos de execução podem variar conforme o aparelho e a captura. O estado relatado pelo usuário e os defeitos pendentes estão em [PENDENCIAS.md](PENDENCIAS.md).
 
 ## 4. Reconhecimento e montagem dos times
 
@@ -94,7 +93,6 @@ Há testes unitários de decisão e testes instrumentados de replay visual em `a
 ## 7. Documentos relacionados
 
 - [CONTEXTO.md](CONTEXTO.md): regras estáveis e referência a imagens externas.
-- [PLANO_PERFORMANCE.md](PLANO_PERFORMANCE.md): estado de implementação, validação e próximas melhorias.
-- [MAPA_CICLOS_E_ERROS.md](MAPA_CICLOS_E_ERROS.md): diagramas do ciclo de combate, navegação e recuperação de erros.
+- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.160, funcionamento relatado e falhas a investigar.
 
 Se houver divergência, o código é a fonte de verdade para o comportamento executado; confirme qualquer mudança nos arquivos indicados na seção 6.

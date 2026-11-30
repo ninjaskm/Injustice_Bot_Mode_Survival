@@ -1,0 +1,24 @@
+# Estado e pendências do bot
+
+Checkpoint de referência: **v0.160**, conforme o APK gerado em 29/11/2026. Os itens abaixo refletem o comportamento relatado pelo usuário; ainda precisam de validação em jogo após cada correção.
+
+## Funcionando segundo o usuário
+
+- Combate estável na maior parte do tempo.
+- AVANÇAR e Zona Fantasma são reconhecidos e prosseguidos.
+- CONTINUAR após a luta, roleta, LUTAR/REPETIR e Home são reconhecidos e prosseguidos.
+- Minigame da barra funciona; o minigame da seta funciona.
+- A bolinha é reconhecida e o bot tenta executá-la.
+- A troca para a equipe 2 após a equipe 1 morrer funciona e retorna à tela de equipamentos.
+- Equipamentos da equipe 1 estão corretos.
+
+## Pendências para investigar
+
+- **Combo:** às vezes para completamente e só volta depois que usa um especial. Medir também o intervalo real entre arrastos, que parece maior que o configurado.
+- **Equipe 2:** equipagem quase funciona; verificar possível conflito de equipamentos entre Caçador de Marte e Batman.
+- **Troca de personagem no lobby:** investigar a demora de vários segundos para abrir o segundo personagem depois de equipar o primeiro. Os 120 ms fixos antes do toque não explicam a demora; verificar reconhecimento do lobby, identificação do cartão e confirmação da tela de equipamento.
+- **Rolagem de equipamentos:** o tempo/ritmo da rolagem pode deixar equipamentos disponíveis sem leitura. Aumentar o tempo para identificar os itens da lista e conferir que todos são percorridos.
+- **Minigames:** reduzir o pequeno atraso de identificação.
+- **Temporizador do especial:** contagem exibida ou medida ainda falha.
+- **Ping pong:** reconhecido, mas não executa como esperado.
+- **Número da luta:** leitura falha ou às vezes nem é tentada; verificar captura, classificação do lobby e atualização do contador.

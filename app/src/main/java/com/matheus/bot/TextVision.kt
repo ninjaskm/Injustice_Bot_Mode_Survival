@@ -76,6 +76,7 @@ class TextVision {
         r: Float = 1f,
         b: Float = 1f,
         maxWidth: Int = 1280,
+        scaleUp: Float = 1f,
     ): Screen {
         val x = (l * bmp.width).toInt().coerceIn(0, bmp.width - 1)
         val y = (t * bmp.height).toInt().coerceIn(0, bmp.height - 1)
@@ -85,9 +86,15 @@ class TextVision {
         else Bitmap.createBitmap(bmp, x, y, w, h)
         // OCR em 2400 px de largura é lento; os botões são grandes, então 1280 px bastam. As posições voltam em proporção.
         val maxW = maxWidth.coerceAtLeast(1)
-        val inv = if (cropped.width > maxW) cropped.width.toFloat() / maxW else 1f
-        val src = if (inv > 1f)
-            Bitmap.createScaledBitmap(cropped, maxW, (cropped.height / inv).toInt().coerceAtLeast(1), true)
+        val scale = minOf(scaleUp.coerceAtLeast(1f), maxW.toFloat() / cropped.width)
+        val inv = 1f / scale
+        val src = if (kotlin.math.abs(scale - 1f) > 0.001f)
+            Bitmap.createScaledBitmap(
+                cropped,
+                (cropped.width * scale).toInt().coerceAtLeast(1),
+                (cropped.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
         else cropped
         fun recycleTemporaryBitmaps() {
             if (src !== cropped && !src.isRecycled) src.recycle()

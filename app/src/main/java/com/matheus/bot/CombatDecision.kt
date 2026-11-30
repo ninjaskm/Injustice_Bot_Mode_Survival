@@ -78,13 +78,7 @@ internal class PowerAttemptGuard {
 
 /** Regras determinísticas do combate. Não lê pixels e não executa gestos. */
 internal object CombatDecision {
-    const val MIN_ARROW_SWIPES = 22
-    private const val ARROW_SWIPES_PER_BATCH = 4
-
-    /** Mantém lotes pequenos, mas completa ao menos 22 arrastos antes de aceitar que a seta sumiu. */
-    fun nextArrowSwipeBatchSize(sent: Int): Int =
-        if (sent < MIN_ARROW_SWIPES) minOf(ARROW_SWIPES_PER_BATCH, MIN_ARROW_SWIPES - sent)
-        else ARROW_SWIPES_PER_BATCH
+    const val MIN_ARROW_SWIPES = 33
 
     /** Estima sentido e velocidade vertical pela regressão linear das últimas 12 posições válidas. */
     fun pingPongVerticalVelocity(timesMs: List<Long>, positions: List<Float>): Float? {
@@ -119,9 +113,11 @@ internal object CombatDecision {
     fun pingPongTapWait(timeToCenterSeconds: Float, inputLeadSeconds: Float = 0f): Float =
         timeToCenterSeconds - inputLeadSeconds
 
-    /** Só um toque da ultimate aceito pelo serviço pode armar a leitura inicial de um minigame. */
+    /** Um toque de poder aceito pelo serviço arma a leitura inicial de um minigame. */
     fun shouldArmMinigame(slot: PowerSlot, gestureSent: Boolean = true): Boolean =
-        slot == PowerSlot.ULT && gestureSent
+        when (slot) {
+            PowerSlot.ULT, PowerSlot.SECOND, PowerSlot.FIRST -> gestureSent
+        }
 
     /** Mapeamento único entre reconhecimento textual e o executor correto do minigame. */
     fun minigameRoute(kind: MiniGameKind): MiniGameRoute = when (kind) {
@@ -131,11 +127,11 @@ internal object CombatDecision {
         MiniGameKind.BARRA -> MiniGameRoute.BAR_SHAPE
     }
 
-    /** Durante a janela da ultimate, o combo cede quando OCR ou forma confirmam o minigame. */
-    fun shouldYieldComboForMinigame(ultimateWindowActive: Boolean, eventRecognized: Boolean, barConfirmed: Boolean): Boolean =
-        ultimateWindowActive && (eventRecognized || barConfirmed)
+    /** Durante a janela após um poder, o combo cede quando OCR ou forma confirmam o minigame. */
+    fun shouldYieldComboForMinigame(powerWindowActive: Boolean, eventRecognized: Boolean, barConfirmed: Boolean): Boolean =
+        powerWindowActive && (eventRecognized || barConfirmed)
 
-    /** O OCR do minigame só roda após a ult; durante um minigame ativo também detecta uma sequência encadeada. */
+    /** O OCR do minigame roda após qualquer poder; durante um minigame também detecta uma sequência encadeada. */
     fun shouldScanMinigame(recentPower: Boolean, minigameInProgress: Boolean): Boolean =
         recentPower || minigameInProgress
 

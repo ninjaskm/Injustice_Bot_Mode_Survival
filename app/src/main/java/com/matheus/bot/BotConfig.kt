@@ -28,6 +28,12 @@ class BotConfig(ctx: Context) {
             if (p.getInt("phaseSec", 15) == 15) edit.putInt("phaseSec", 17)
             edit.putBoolean("phaseSec17DefaultApplied", true).apply()
         }
+        // Alinha o tempo padrão de varredura dos personagens a 25 s, preservando configurações personalizadas.
+        if (!p.getBoolean("phaseSec25DefaultApplied", false)) {
+            val edit = p.edit()
+            if (p.getInt("phaseSec", 17) == 17) edit.putInt("phaseSec", 25)
+            edit.putBoolean("phaseSec25DefaultApplied", true).apply()
+        }
         // A antecipação antiga foi aprendida para movimento horizontal; descarta só esse valor ao mudar para rastreio vertical.
         if (!p.getBoolean("pingVerticalTimingApplied", false)) {
             p.edit().putInt("pingLearnedLeadMs", -1).putBoolean("pingVerticalTimingApplied", true).apply()
@@ -123,7 +129,7 @@ class BotConfig(ctx: Context) {
      * A rodada também acaba antes se a lista parar de andar (chegou ao fim). Era 50 s fixos.
      */
     var phaseSec: Int
-        get() = p.getInt("phaseSec", 17)
+        get() = p.getInt("phaseSec", 25)
         set(v) = p.edit().putInt("phaseSec", v).apply()
 
     /** Equipamentos: segundos arrastando para um lado antes de inverter a busca ping-pong. */
