@@ -23,6 +23,7 @@ private enum class MenuPrep { CONTINUAR, LOBBY_SOBREVIVENCIA }
 private enum class RoulettePermit { SCREEN_RECOGNIZED, LUTAR_PREINIT }
 private const val MINIGAME_CLASSIFICATION_GRACE_MS = 350L
 private const val MINIGAME_EXECUTION_LIMIT_MS = 2500L
+private const val FIGHT_NUMBER_PRESTART_MS = 500L
 data class BrainDebugSnapshot(val currentScreen: String, val expectedScreen: String, val attempt: String)
 
 private enum class Sc { COMBATE, AVANCAR, CONTINUAR, FECHAR, CONFIRMA, ZONA_FANTASMA, LOBBY_MORTO, LOBBY_VIVO, ROLETA, HOME, EQUIPE_VAZIA, DETALHE, EQUIPAMENTO, DESCONHECIDA }
@@ -49,7 +50,7 @@ class Brain(
         set(v) { if (pausedFlag != v) { pausedFlag = v; if (v) Session.inc("pausas"); onPausedChange(v) } }
     val isPaused: Boolean get() = pausedFlag
     private var job: Job? = null
-    private var fights = 0
+    @Volatile private var fights = 0
     /** Início da janela de até 4 s para ler o número da próxima luta no lobby. */
     private var fightNumberWaitStartedAt = 0L
     @Volatile private var lobbyImageRound: Int? = null
@@ -265,6 +266,7 @@ class Brain(
                 trimMaybe()
                 Session.flush(debugDir)
                 if (paused) { delay(200); continue }
+                consumeLobbyNumberResult()
                 val g = BotAccessibilityService.instance
                 if (g == null) {
                     if (now() - lastRecoveryNotice > 5000L) {
@@ -384,7 +386,8 @@ class Brain(
     private fun enter(sc: Sc) {
         if (sc == last) return
         // Uma leitura transitória como DESCONHECIDA não cancela a tentativa de número já armada no lobby.
-        if (sc != Sc.LOBBY_VIVO && sc != Sc.DESCONHECIDA) {
+        val lobbyNumberStillPending = lobbyNumberVisionJob?.isActive == true || lobbyImageRound != null
+        if (sc != Sc.LOBBY_VIVO && sc != Sc.DESCONHECIDA && !lobbyNumberStillPending) {
             fightNumberWaitStartedAt = 0L
             stopLobbyNumberVision()
         }
@@ -524,6 +527,15 @@ class Brain(
             say("Lobby indica a próxima luta $nextRound; lutas concluídas: $fights")
         }
         return nextRound
+    }
+
+    /** Consome uma leitura visual pronta mesmo depois que o lobby já foi deixado para começar a luta. */
+    private fun consumeLobbyNumberResult(): Int? {
+        val number = lobbyImageRound?.takeIf { now() - lobbyImageRoundAt in 0L..1500L } ?: return null
+        val applied = applyFightNumber(number) ?: return null
+        fightNumberWaitStartedAt = 0L
+        stopLobbyNumberVision()
+        return applied
     }
 
     /** Extrai apenas o algarismo da imagem do topo; a tela já foi classificada como lobby pelo fluxo principal. */
@@ -963,14 +975,9 @@ class Brain(
         if (!strongDead && (buttonLabel != null || visibleRing)) enter(Sc.LOBBY_VIVO)
         if (!strongDead && (buttonLabel != null || visibleRing)) {
             if (fightNumberWaitStartedAt == 0L) fightNumberWaitStartedAt = now()
-            val imageRound = lobbyImageRound?.takeIf { now() - lobbyImageRoundAt < 1500L }
-            if (imageRound != null) {
-                round = applyFightNumber(imageRound)
-                stopLobbyNumberVision()
-            } else if (now() - fightNumberWaitStartedAt < 4000L) {
-                // Consome qualquer resultado pronto antes de iniciar outro leitor, pois iniciar limpa o valor anterior.
-                startLobbyNumberVision(bmp)
-            }
+            round = consumeLobbyNumberResult()
+            // O leitor continua em segundo plano por até 4 s, mesmo que LUTAR/REPETIR seja tocado primeiro.
+            if (round == null && now() - fightNumberWaitStartedAt < 4000L) startLobbyNumberVision(bmp)
         } else {
             fightNumberWaitStartedAt = 0L
             stopLobbyNumberVision()
@@ -993,15 +1000,13 @@ class Brain(
         if (start != null && round == null) {
             if (fightNumberWaitStartedAt == 0L) fightNumberWaitStartedAt = now()
             val waitedMs = now() - fightNumberWaitStartedAt
-            if (waitedMs < 4000L) {
-                trying("Lendo o número da próxima luta (${(4000L - waitedMs + 999L) / 1000L}s)")
-                delay(250L)
+            if (waitedMs < FIGHT_NUMBER_PRESTART_MS) {
+                trying("Tentando ler o número por até 0,5 s antes de ${start.label}")
+                delay(minOf(50L, FIGHT_NUMBER_PRESTART_MS - waitedMs))
                 return
             }
-            // Número ilegível após 4 s: o botão LUTAR/REPETIR já foi reconhecido, então mantém o ciclo andando.
-            trying("Número ilegível após 4 s; seguindo com ${start.label}")
-            fightNumberWaitStartedAt = 0L
-            stopLobbyNumberVision()
+            // O contador ainda pode ser atualizado pelo leitor paralelo depois do toque; a luta nunca espera mais que 0,5 s.
+            trying("Iniciando ${start.label}; leitura do número continua em paralelo")
         } else {
             fightNumberWaitStartedAt = 0L
         }

@@ -38,7 +38,7 @@ Na tela “CRIE SUA EQUIPE”, o bot arrasta os três personagens e toca no lado
 
 ## 3. Combate e tempos atuais
 
-Referência do código da **v0.168**:
+Referência do código da **v0.169**:
 
 | Ação | Comportamento |
 |---|---|
@@ -48,7 +48,7 @@ Referência do código da **v0.168**:
 | Barra | Até 2,5 s no total, incluindo a procura inicial da forma; toque de 4 ms, intervalo de 1 ms e conferência da forma a cada ~20 ms. |
 | Seta | Até 2,5 s; arrasto de 15 ms, intervalo de 2 ms, leitura a cada ~20 ms e mínimo de 33 arrastos. |
 | Ping pong | Até 2,5 s no total, incluindo leitura após o toque; acompanha cada quadro novo capturado e tenta prever o cruzamento do marcador. |
-| Número da luta | Usa moldes visuais do número no título; precisa de três leituras concordantes em quadros novos. Se não houver confiança em até 4 s, o ciclo normal prossegue sem atualizar o contador pelo palpite. |
+| Número da luta | Usa moldes visuais 30% maiores para o algarismo do título e exige três leituras concordantes em quadros novos. Tenta por 500 ms antes do toque, sem bloquear LUTAR/REPETIR; a leitura continua em paralelo por até 4 s e pode atualizar o contador depois de iniciar. |
 
 Após tocar em um poder, o combo aguarda no máximo 350 ms pela classificação inicial do minigame; o vigia lê o aviso em paralelo e pode interromper assim que reconhecê-lo.
 
@@ -95,6 +95,6 @@ Há testes unitários de decisão e testes instrumentados de replay visual em `a
 ## 7. Documentos relacionados
 
 - [CONTEXTO.md](CONTEXTO.md): regras estáveis e referência a imagens externas.
-- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.168, funcionamento relatado e falhas a investigar.
+- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.169, funcionamento relatado e falhas a investigar.
 
 Se houver divergência, o código é a fonte de verdade para o comportamento executado; confirme qualquer mudança nos arquivos indicados na seção 6.

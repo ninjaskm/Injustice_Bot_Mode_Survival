@@ -9,8 +9,9 @@ import kotlin.math.roundToInt
 
 /** Leitura visual do algarismo no título da Sobrevivência; não depende do texto do título. */
 internal object FightNumberVision {
-    private const val CANON_W = 32
-    private const val CANON_H = 40
+    // Grade de comparação ampliada em 30% para preservar mais detalhe dos algarismos do cabeçalho.
+    private const val CANON_W = 42
+    private const val CANON_H = 52
     // O limiar antigo (0.30 / margem 0.01) aceitava classificações fracas, inclusive 4/5 como 9.
     // É melhor deixar o fluxo normal seguir após o timeout do que atualizar a luta com um palpite.
     private const val MIN_SCORE = 0.42

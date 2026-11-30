@@ -1,6 +1,6 @@
 # Estado e pendências do bot
 
-Checkpoint de referência: **v0.168**, conforme o APK gerado em 29/11/2026. Os itens abaixo refletem o comportamento relatado pelo usuário; ainda precisam de validação em jogo após cada correção.
+Checkpoint de referência: **v0.169**, conforme o APK gerado em 29/11/2026. Os itens abaixo refletem o comportamento relatado pelo usuário; ainda precisam de validação em jogo após cada correção.
 
 ## Funcionando segundo o usuário
 
@@ -21,4 +21,4 @@ Checkpoint de referência: **v0.168**, conforme o APK gerado em 29/11/2026. Os i
 - **Minigames:** a espera fixa de classificação após o toque no poder caiu de 700 ms para 350 ms; OCR continua acontecendo em paralelo e pode interromper antes se reconhecer o aviso. Todos os quatro executores agora compartilham um limite total de 2,5 s, incluindo identificação da forma e pós-toque do ping pong. Validar no jogo.
 - **Temporizador do especial:** contagem exibida ou medida ainda falha.
 - **Ping pong:** reconhecido, mas não executa como esperado.
-- **Número da luta:** corrigida a corrida que apagava o resultado visual pronto antes de consumi-lo; leituras agora exigem três quadros novos e uma classificação transitória como DESCONHECIDA não cancela a janela armada no lobby. Validar em jogo, inclusive lutas 10–13.
+- **Número da luta:** antes de LUTAR/REPETIR, tenta atualizar por até 500 ms sem impedir o toque; a leitura continua por até 4 s em paralelo e pode atualizar o contador após iniciar. A grade visual do algarismo aumentou 30%, e o resultado pronto é consumido antes de reiniciar a leitura. Validar em jogo, inclusive lutas 10–13.
