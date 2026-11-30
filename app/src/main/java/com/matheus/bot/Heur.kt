@@ -36,7 +36,7 @@ class Snap(val w: Int, val h: Int, private val hsv: Mat, private val gray: Mat) 
     /** Barras de vida azuis no topo (só existem no combate). */
     fun hud(): Double = frac(r(0.30f, 0.025f, 0.80f, 0.11f), Scalar(95.0, 12.0, 170.0), Scalar(125.0, 170.0, 255.0))   // saturação mínima baixa: a barra fica quase branca quando brilha
 
-    /** Slots roxos do medidor de poder, embaixo à esquerda (só existem no combate). */
+    /** Slots roxos do medidor de poder do jogador, na metade esquerda e embaixo (só existem no combate). */
     fun purple(): Double = frac(r(0.06f, 0.88f, 0.40f, 0.96f), Scalar(120.0, 50.0, 40.0), Scalar(155.0, 255.0, 230.0))
 
     /**
@@ -67,7 +67,7 @@ class Snap(val w: Int, val h: Int, private val hsv: Mat, private val gray: Mat) 
         return wheelGold > 0.12 && pointerGold > 0.035
     }
 
-    /** Brilho médio (0..1) do slot de poder 1 (direita), 2 (meio) ou 3 (esquerda). */
+    /** Brilho médio (0..1) dos slots do jogador, todos dentro da metade esquerda: poder 1 (direita), 2 (meio), 3 (esquerda). */
     fun slotV(i: Int): Double {
         val (a, b) = when (i) { 3 -> 0.08f to 0.18f; 2 -> 0.185f to 0.287f; else -> 0.293f to 0.395f }
         val sub = Mat(hsv, r(a, 0.89f, b, 0.95f))
@@ -230,7 +230,8 @@ private fun isRedX(sub: Mat): Boolean {
 
 object Heur {
     /**
-     * Leitura rápida dos 3 slots de poder: recorta só a faixa de baixo (bem mais barato que o quadro todo).
+     * Leitura rápida só da metade esquerda (lado do jogador) e da faixa inferior que contém os 3 slots de poder.
+     * A área efetiva dos slots termina em x=0,40, dentro do limite x=0,50; o lado do oponente nunca entra na amostra.
      * Devolve 6 valores: [0..2] = [slot3, slot2, slot1] carregado? (rosa do número OU brilho acima do limite, e SEM o X vermelho);
      * [3..5] = [slot3, slot2, slot1] está com o X vermelho (indisponível)?
      */

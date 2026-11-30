@@ -7,21 +7,12 @@ class BotConfig(ctx: Context) {
     private val p = ctx.getSharedPreferences("bot", Context.MODE_PRIVATE)
 
     init {
-        // Atualiza instalações que ainda estavam nos padrões antigos (8 arrastos em lotes de 3), sem sobrescrever
-        // valores personalizados diferentes desses padrões.
-        if (!p.getBoolean("comboPattern2x2x2Applied", false)) {
-            val edit = p.edit()
-            if (p.getInt("comboSwipes", 8) == 8) edit.putInt("comboSwipes", 6)
-            if (p.getInt("comboBatch", 3) == 3) edit.putInt("comboBatch", 2)
-            edit.putBoolean("comboPattern2x2x2Applied", true).apply()
-        }
-        // O usuário pediu seis arrastos por rodada; atualiza instalações que mantiveram o antigo valor 4,
-        // sem substituir outros números personalizados.
-        if (!p.getBoolean("comboSwipes6DefaultApplied", false)) {
-            val edit = p.edit()
-            if (p.getInt("comboSwipes", 6) == 4) edit.putInt("comboSwipes", 6)
-            edit.putBoolean("comboSwipes6DefaultApplied", true).apply()
-        }
+        // Remove apenas chaves de opções que deixaram de existir; as novas opções do combo usam padrões próprios.
+        p.edit()
+            .remove("comboSwipes").remove("comboBatch").remove("comboGapMs")
+            .remove("comboPattern2x2x2Applied").remove("comboSwipes6DefaultApplied")
+            .remove("artVeto")
+            .apply()
         // Atualiza o padrão de busca para 17 s também em instalações existentes, sem alterar tempos personalizados.
         if (!p.getBoolean("phaseSec17DefaultApplied", false)) {
             val edit = p.edit()
@@ -80,20 +71,25 @@ class BotConfig(ctx: Context) {
         get() = p.getInt("pingLearnedLeadMs", -1)
         set(v) = p.edit().putInt("pingLearnedLeadMs", v).apply()
 
-    /** Quantos arrastos seguidos por rodada do combo (spam). */
-    var comboSwipes: Int
-        get() = p.getInt("comboSwipes", 6)
-        set(v) = p.edit().putInt("comboSwipes", v).apply()
+    /** Quantidade de arrastos individuais em cada ciclo do combo. */
+    var comboSwipesPerCycle: Int
+        get() = p.getInt("comboSwipesPerCycle", 8)
+        set(v) = p.edit().putInt("comboSwipesPerCycle", v).apply()
 
-    /** Arrastos enviados juntos num único gesto (1 = um por vez, como antes; máximo 4). Menos ida e volta ao sistema, mas o combo só pode ser interrompido entre lotes. */
-    var comboBatch: Int
-        get() = p.getInt("comboBatch", 2)
-        set(v) = p.edit().putInt("comboBatch", v).apply()
+    /** Duração-alvo de um ciclo do combo (ms). */
+    var comboCycleMs: Int
+        get() = p.getInt("comboCycleMs", 1800)
+        set(v) = p.edit().putInt("comboCycleMs", v).apply()
 
-    /** Pausa configurada entre arrastos do combo. 0 = pausa automática calculada no Brain. */
-    var comboGapMs: Int
-        get() = p.getInt("comboGapMs", 0)
-        set(v) = p.edit().putInt("comboGapMs", v).apply()
+    /** Duração individual de cada arrasto do combo (ms). */
+    var comboSwipeDurationMs: Int
+        get() = p.getInt("comboSwipeDurationMs", 180)
+        set(v) = p.edit().putInt("comboSwipeDurationMs", v).apply()
+
+    /** Intervalo-alvo entre os inícios dos arrastos (ms). */
+    var comboSwipeIntervalMs: Int
+        get() = p.getInt("comboSwipeIntervalMs", 250)
+        set(v) = p.edit().putInt("comboSwipeIntervalMs", v).apply()
 
     /** Brilho mínimo (%) do slot para considerar o poder carregado. */
     var powerPct: Int
@@ -124,11 +120,6 @@ class BotConfig(ctx: Context) {
     var artAccept: Int
         get() = p.getInt("artAccept", 50)
         set(v) = p.edit().putInt("artAccept", v).apply()
-
-    /** Pontuação (%) abaixo da qual a arte REJEITA a carta que o OCR achou (modo 2). */
-    var artVeto: Int
-        get() = p.getInt("artVeto", 30)
-        set(v) = p.edit().putInt("artVeto", v).apply()
 
     /**
      * Montagem de times: segundos arrastando a lista para UM lado antes de parar, analisar e inverter a direção.

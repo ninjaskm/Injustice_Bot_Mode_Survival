@@ -38,19 +38,31 @@ Na tela “CRIE SUA EQUIPE”, o bot arrasta os três personagens e toca no lado
 
 ## 3. Combate e tempos atuais
 
-Referência do código da **v0.169**:
+Referência do código da **v0.185**:
 
 | Ação | Comportamento |
 |---|---|
-| Combo | 8 arrastos individuais por ciclo de 2 s; cada arrasto dura 180 ms, começa a cada 250 ms e vai da direita para a esquerda. Não agrupa gestos; um arrasto cancelado é descartado sem encerrar o combo. |
+| Combo | 8 arrastos individuais por ciclo-alvo de 1,8 s; cada arrasto dura 180 ms e vai da direita para a esquerda. O intervalo configurado de 250 ms é um máximo: o bot o reduz para 231 ms para que o último arrasto termine dentro do ciclo. Não agrupa gestos; um arrasto cancelado é descartado sem encerrar o combo. |
 | Interrupções do combo | Confere poderes entre gestos; sondagens pequenas procuram Zona Fantasma e AVANÇAR a cada 150 ms. |
 | Bolinha | Até 2,5 s no total, incluindo a procura inicial da forma; toque de 4 ms, intervalo de 1 ms e atualização da posição a cada ~20 ms. |
 | Barra | Até 2,5 s no total, incluindo a procura inicial da forma; toque de 4 ms, intervalo de 1 ms e conferência da forma a cada ~20 ms. |
 | Seta | Até 2,5 s; arrasto de 15 ms, intervalo de 2 ms, leitura a cada ~20 ms e mínimo de 33 arrastos. |
 | Ping pong | Até 2,5 s no total, incluindo leitura após o toque; acompanha cada quadro novo capturado e tenta prever o cruzamento do marcador. |
-| Número da luta | Usa moldes visuais 30% maiores para o algarismo do título e exige três leituras concordantes em quadros novos. Tenta por 500 ms antes do toque, sem bloquear LUTAR/REPETIR; a leitura continua em paralelo por até 4 s e pode atualizar o contador depois de iniciar. |
+| Número da luta | Captura e salva o recorte do título no momento em que reconhece o lobby. Analisa recortes dos quadros novos em background por até 20 s; exige cinco votos com margem de três. Tenta por 500 ms antes do toque, sem bloquear LUTAR/REPETIR, e pode atualizar o contador depois que a luta começa. |
 
-Após tocar em um poder, o combo aguarda no máximo 350 ms pela classificação inicial do minigame; o vigia lê o aviso em paralelo e pode interromper assim que reconhecê-lo.
+Na interface, os ajustes do combo são quantidade de arrastos por ciclo (8), duração do gesto (180 ms), intervalo máximo entre inícios (250 ms) e duração-alvo do ciclo (1800 ms); a direção fica fixa da direita para a esquerda. O bot encurta o intervalo efetivo quando necessário para caber no ciclo. Se a própria duração total dos gestos não couber no ciclo configurado, reduz a quantidade ao máximo possível.
+
+O cronômetro do especial aparece em uma linha própria do painel e atualiza em uma rotina independente a cada 1 s, inclusive durante minigames. Ele reinicia visualmente em `0:00` a cada 35 s e não altera a decisão de uso dos poderes. Só é resetado após duas leituras novas confirmarem que um dos slots do jogador foi consumido; esses slots são lidos no lado esquerdo da tela. Avisos de minigame e efeitos do lado do oponente não servem como confirmação.
+
+Após tocar em um poder, o combo pausa por 50 ms. A leitura do minigame continua em paralelo, consultando quadros a cada 15 ms; se confirmar, o executor existente começa logo, e sem confirmação o bot retoma o combate. Se um segundo tipo for reconhecido durante o primeiro minigame, ele fica enfileirado e interrompe o executor atual em um ponto de leitura; o segundo executor roda antes de liberar o combo. Se não houver segundo evento, o fluxo do combo permanece normal.
+
+Na troca de personagem, após confirmar um personagem no slot, a arte do próximo personagem é pré-calculada em background sobre o quadro já capturado. Esse aquecimento é oportunista: não altera o alvo nem os gestos da busca normal.
+
+Avisos e modais não dependem de uma frase de título: se **FECHAR** não aparecer no OCR geral, o bot relê a faixa inferior em maior escala e toca apenas na posição de **FECHAR** reconhecida.
+
+Se uma tela ficar desconhecida por 3 s, o bot também compara a região central com a referência da grande face do Coringa em `app/src/main/assets/reference/joker_face_reference.jpg`. A captura completa está guardada como `joker_screen_reference.jpg`; após confirmar, o bot só age se o OCR localizar um botão seguro.
+
+O ciclo principal e o vigia só leem/processam quadros quando a janela de aplicativo focada/ativa pertence ao pacote `com.wb.goog.injustice` (Injustice: Gods Among Us). O serviço de Acessibilidade recupera as janelas interativas; se outro app ficar em primeiro plano, análise e gestos aguardam o retorno do jogo.
 
 Os tempos de execução podem variar conforme o aparelho e a captura. O estado relatado pelo usuário e os defeitos pendentes estão em [PENDENCIAS.md](PENDENCIAS.md).
 
@@ -87,6 +99,7 @@ Há testes unitários de decisão e testes instrumentados de replay visual em `a
 | `Heur.kt`, `CombatDecision.kt`, `PowerPolicy.kt` | Detectores visuais e decisões de combate/poderes. |
 | `TeamSwap.kt`, `TeamCatalog.kt` | Busca, seleção, equipagem e dados fixos dos times. |
 | `TextVision.kt`, `CardArt.kt`, `EquipmentArt.kt` | OCR e reconhecimento visual por arte. |
+| `JokerScreenVision.kt` | Referência visual da tela desconhecida do Coringa. |
 | `BotAccessibilityService.kt`, `Capture.kt` | Gestos e captura da tela. |
 | `BotConfig.kt`, `MainActivity.kt` | Preferências e interface de configuração. |
 | `app/src/test`, `app/src/androidTest` | Testes de regras e replay. |
@@ -95,6 +108,6 @@ Há testes unitários de decisão e testes instrumentados de replay visual em `a
 ## 7. Documentos relacionados
 
 - [CONTEXTO.md](CONTEXTO.md): regras estáveis e referência a imagens externas.
-- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.169, funcionamento relatado e falhas a investigar.
+- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.185, funcionamento relatado e falhas a investigar.
 
 Se houver divergência, o código é a fonte de verdade para o comportamento executado; confirme qualquer mudança nos arquivos indicados na seção 6.

@@ -39,6 +39,7 @@ class BotService : Service() {
     private var brain: Brain? = null
     private var panel: View? = null
     private var statusView: TextView? = null
+    private var specialTimerView: TextView? = null
     private var debugOverlay: View? = null
     private var debugCurrentView: TextView? = null
     private var debugExpectedView: TextView? = null
@@ -138,6 +139,7 @@ class BotService : Service() {
         CardArt.init(this)   // referências de arte das cartas (assets/cartas); se falhar, o bot segue só com o OCR
         EquipmentArt.init(this) // referências de arte dos equipamentos; usadas só quando a confirmação por OCR falha
         FightNumberVision.init(this) // templates visuais do algarismo no título da Sobrevivência
+        JokerScreenVision.init(this) // referência da grande face do Coringa para recuperação de tela desconhecida
         wm = getSystemService(WindowManager::class.java)
         val b = wm.maximumWindowMetrics.bounds
         // O jogo é horizontal: captura sempre em paisagem (ex.: 2400x1080).
@@ -156,6 +158,7 @@ class BotService : Service() {
         brain = Brain(scope, cap, TextVision(), BotConfig(this), dbgDir) { msg ->
             main.post { statusView?.text = msg }
         }
+        brain?.onSpecialTimerUpdate = { msg -> main.post { specialTimerView?.text = msg } }
         // O painel aparece na captura e cobre o quadrado 1 do time; durante a montagem de times o Brain o esconde.
         brain?.showUi = { vis -> main.post {
             panel?.visibility = if (vis) View.VISIBLE else View.INVISIBLE
@@ -176,6 +179,14 @@ class BotService : Service() {
         }
         statusView = st
         box.addView(st)
+        val timer = TextView(this).apply {
+            text = ""
+            setTextColor(Color.WHITE)
+            textSize = 10f
+            maxWidth = 360
+        }
+        specialTimerView = timer
+        box.addView(timer)
         // Um botão só: começa pausado (▶ Play); apertar roda; apertar de novo pausa; e assim por diante.
         // O texto acompanha o estado real do Brain (ele também pausa sozinho, ex.: time morto).
         val playBtn = panelButton("▶ Play") { toggle() }

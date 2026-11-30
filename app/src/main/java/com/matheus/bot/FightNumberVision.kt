@@ -41,16 +41,27 @@ internal object FightNumberVision {
         }
     }
 
-    fun read(frame: Bitmap): Int? {
-        if (!ready) return null
+    /** Captura só o retângulo do título onde aparece o número da luta. */
+    fun captureTitleRegion(frame: Bitmap): Bitmap? {
+        if (frame.width < 4 || frame.height < 2) return null
         val x0 = (frame.width * 0.30f).roundToInt().coerceIn(0, frame.width - 1)
         val x1 = (frame.width * 0.58f).roundToInt().coerceIn(x0 + 1, frame.width)
-        val y0 = 0
         val y1 = (frame.height * 0.075f).roundToInt().coerceIn(1, frame.height)
-        val width = x1 - x0
-        val height = y1 - y0
+        return Bitmap.createBitmap(frame, x0, 0, x1 - x0, y1)
+    }
+
+    fun read(frame: Bitmap): Int? {
+        val region = captureTitleRegion(frame) ?: return null
+        return try { readTitleRegion(region) } finally { region.recycle() }
+    }
+
+    /** Classifica a imagem recortada; a mesma captura pode ser guardada/processada em background. */
+    fun readTitleRegion(region: Bitmap): Int? {
+        if (!ready) return null
+        val width = region.width
+        val height = region.height
         val pixels = IntArray(width * height)
-        frame.getPixels(pixels, 0, width, x0, y0, width, height)
+        region.getPixels(pixels, 0, width, 0, 0, width, height)
         val mask = BooleanArray(pixels.size) { index ->
             val color = pixels[index]
             Color.red(color) > 165 && Color.green(color) > 165 && Color.blue(color) > 165
@@ -64,7 +75,8 @@ internal object FightNumberVision {
         val group = ArrayList<Component>()
         group += components.last()
         var i = components.lastIndex - 1
-        val wordGap = (frame.width * 0.009f).roundToInt().coerceAtLeast(5)
+        // A região capturada tem 28% da largura original; mantém a mesma separação proporcional do título.
+        val wordGap = (width * 0.032f).roundToInt().coerceAtLeast(5)
         while (i >= 0 && group.first().left - components[i].right <= wordGap) {
             group.add(0, components[i])
             i--

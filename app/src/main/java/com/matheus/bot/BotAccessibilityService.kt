@@ -15,7 +15,34 @@ class SwipeSeg(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val d
 class BotAccessibilityService : AccessibilityService() {
 
     companion object {
+        const val TARGET_GAME_PACKAGE = "com.wb.goog.injustice"
         @Volatile var instance: BotAccessibilityService? = null
+        @Volatile var foregroundPackage: String? = null
+        @Volatile private var foregroundPackageAt = 0L
+
+        /** Falha fechada: se Acessibilidade deixar de atualizar o app ativo, não permite gestos em outro app. */
+        fun isTargetGameForeground(nowMs: Long = System.currentTimeMillis()): Boolean {
+            val service = instance ?: return false
+            val appWindow = runCatching {
+                val appWindows = service.windows.filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+                appWindows.firstOrNull { it.isFocused } ?: appWindows.firstOrNull { it.isActive }
+            }.getOrNull()
+            val windowPackage = runCatching {
+                val root = appWindow?.root
+                try { root?.packageName?.toString() } finally { root?.recycle() }
+            }.getOrNull()
+            val rootPackage = windowPackage?.takeUnless { it == service.packageName }
+                ?: runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+                    ?.takeUnless { it == service.packageName }
+            if (!rootPackage.isNullOrBlank()) {
+                foregroundPackage = rootPackage
+                foregroundPackageAt = nowMs
+                return rootPackage == TARGET_GAME_PACKAGE
+            }
+            // Em jogos Unreal, a janela pode não expor árvore de nós continuamente. Mantém o último pacote
+            // de mudança real de janela; outra mudança de app atualiza este valor antes de liberar gestos.
+            return foregroundPackage == TARGET_GAME_PACKAGE
+        }
 
         /**
          * Todos os gestos recebem coordenadas no espaço da CAPTURA. Se a captura for menor que a tela real
@@ -27,10 +54,30 @@ class BotAccessibilityService : AccessibilityService() {
         @Volatile var lastGestureAt = 0L
     }
 
-    override fun onServiceConnected() { instance = this }
-    override fun onUnbind(intent: Intent?): Boolean { instance = null; return super.onUnbind(intent) }
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+    override fun onServiceConnected() {
+        instance = this
+        updateForegroundPackage(rootInActiveWindow?.packageName?.toString())
+    }
+    override fun onUnbind(intent: Intent?): Boolean {
+        instance = null
+        foregroundPackage = null
+        foregroundPackageAt = 0L
+        return super.onUnbind(intent)
+    }
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val packageName = event.packageName?.toString()
+            if (!packageName.isNullOrBlank() && packageName != this.packageName) updateForegroundPackage(packageName)
+        }
+    }
     override fun onInterrupt() {}
+
+    private fun updateForegroundPackage(packageName: String?) {
+        if (!packageName.isNullOrBlank()) {
+            foregroundPackage = packageName
+            foregroundPackageAt = System.currentTimeMillis()
+        }
+    }
 
     /** Caminho em coordenadas da tela real (aplica [gestureScale]). Sem linha se o ponto não muda. */
     private fun pth(x1: Float, y1: Float, x2: Float, y2: Float): Path {

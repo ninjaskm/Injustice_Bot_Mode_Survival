@@ -2,9 +2,13 @@ package com.matheus.bot
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -22,6 +26,7 @@ class TeamSwap(
     private val text: TextVision,
     private val cfg: BotConfig,
     private val isPaused: () -> Boolean = { false },
+    private val backgroundScope: CoroutineScope,
     private val debug: (Bitmap, String) -> Unit,
 ) {
     /** Mensagens de progresso para o painel (o Brain liga isto ao texto do painel). */
@@ -31,6 +36,7 @@ class TeamSwap(
     var artLog: (String) -> Unit = {}
     private val artSaved = HashMap<String, Int>()
     private val artLogAt = HashMap<String, Long>()
+    private var characterPrewarmJob: Job? = null
 
     /** Altura (proporção da tela) da linha do NOME das cartas na lista de baixo. */
     private val listNameY = 0.772f
@@ -372,8 +378,7 @@ class TeamSwap(
     /**
      * Acha a carta do personagem na lista de baixo usando TEXTO + ARTE (CardArt). Devolve uma "palavra" na posição do nome da carta,
      * como o findName, então o resto do fluxo (arrastar pelo corpo da carta acima do nome) não muda.
-     *  - O texto achou a carta: no modo 2, se a arte nessa posição for claramente de OUTRA carta
-     *    (pontuação < artVeto), rejeita em todas as rodadas para não arrastar um falso positivo do OCR.
+     *  - A arte localiza uma carta provável; o nome é validado por OCR numa faixa estreita ao redor dela.
      *  - O texto NÃO achou (nome ilegível sobre arte brilhante, subtítulo não lido): a arte decide se a pontuação for >= artAccept;
      *    o nível lido e o subtítulo da versão errada ainda valem.
      * Sem referência de arte para o personagem, ou modo 0: igual ao findName.
@@ -412,7 +417,7 @@ class TeamSwap(
         artLog(msg)
     }
 
-    /** Nas paradas para analisar: grava a melhor pontuação da arte de cada personagem que falta (para calibrar artAccept/artVeto). */
+    /** Nas paradas para analisar: grava a melhor pontuação da arte de cada personagem que falta (para calibrar artAccept). */
     private fun logArtScores(b: Bitmap, list: List<Target>, done: BooleanArray, phase: Int) {
         if (cfg.artMode <= 0) return
         val parts = list.indices.filter { !done[it] && CardArt.has(list[it].key) }.mapNotNull { k ->
@@ -566,6 +571,18 @@ class TeamSwap(
                 if (!done[i] && inSlot(s, list[i], i, lay)) {
                     done[i] = true
                     if (dragged != i) debug(b, "quadrado${i + 1}_ja_cheio")   // diagnóstico: achou o quadrado cheio sem o bot ter arrastado
+                }
+            }
+            // Quando o slot atual confirma, pré-calcula a arte do próximo personagem em background sobre o mesmo quadro.
+            // O resultado fica no cache de CardArt para a busca normal; não altera estado, gestos nem decisão de alvo.
+            if (!lay.staysInList && cfg.artMode > 0 && dragged in list.indices && done[dragged]) {
+                val nextIndex = (dragged + 1 until list.size).firstOrNull { !done[it] }
+                val nextKey = nextIndex?.let { list[it].key }
+                if (nextKey != null && CardArt.has(nextKey)) {
+                    characterPrewarmJob?.cancel()
+                    characterPrewarmJob = backgroundScope.launch(Dispatchers.Default) {
+                        if (!isPaused()) runCatching { CardArt.best(b, nextKey) }
+                    }
                 }
             }
             // Equipamento: item ERRADO num quadrado (ex.: o Traje do Flash no quadrado do Kama) nunca conta como feito:

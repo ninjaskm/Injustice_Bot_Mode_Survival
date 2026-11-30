@@ -93,39 +93,62 @@ class MainActivity : ComponentActivity() {
         }
         refreshPauseBtn()
 
+        label("COMBATE")
         label("Lutas até receber (0 = só se o time morrer)")
         val eFights = num(cfg.fightTarget)
-        label("Segundos após usar o poder 1 ou 2 para liberar o poder 1 (0 = nunca)")
+        label("Segundos sem usar poder 1/2 antes de liberar o poder 1 (0 = nunca)")
         val eP1 = num(cfg.power1AfterSec)
-        label("Arrastos por rodada (padrão 6; executados em grupos de 6)")
-        val eSwipes = num(cfg.comboSwipes)
-        label("Ritmo do combo: arrastos longos alternados de 160 ms, cerca de 260 ms entre inícios; pausa monitorada de 500 ms após 6")
-        label("Brilho da ult (%, padrão 55)")
+        label("Brilho mínimo do poder carregado (%, padrão 55)")
         val ePow = num(cfg.powerPct)
-        label("Tamanho da captura (% da tela, 30 a 100; vale ao iniciar a captura)")
-        val eCap = num(cfg.captureScalePct)
-        label("Reconhecimento de personagens (0 = só OCR; 1/2 = arte primeiro, validação rápida do nome; padrão 2)")
-        val eArtMode = num(cfg.artMode)
-        label("Arte: aceitar a partir de (%, padrão 50)")
-        val eArtAccept = num(cfg.artAccept)
-        label("Montagem de times: segundos arrastando para um lado antes de inverter (3 a 120; padrão 25)")
-        val ePhase = num(cfg.phaseSec)
-        label("Equipamentos: segundos arrastando para um lado antes de inverter (3 a 120; padrão 30)")
-        val eEquipmentPhase = num(cfg.equipmentPhaseSec)
-        label("Poder 2 primeiro; ult 3 só com X no poder 2; poder 1 segue o tempo apenas sem X")
         val cPower1 = CheckBox(this).apply { text = "Usar poder 1"; isChecked = cfg.usePower1 }
         val cPower2 = CheckBox(this).apply { text = "Usar poder 2"; isChecked = cfg.usePower2 }
         val cPower3 = CheckBox(this).apply { text = "Usar poder 3 (ult)"; isChecked = cfg.usePower3 }
-        val cBar = CheckBox(this).apply { text = "Minigame da barra (desligue se atrapalhar o combo)"; isChecked = cfg.barGame }
-        val cRecord = CheckBox(this).apply { text = "Coletar quadros do combate (debug/dataset)"; isChecked = cfg.record }
-        col.addView(cPower1); col.addView(cPower2); col.addView(cPower3); col.addView(cBar); col.addView(cRecord)
+        col.addView(cPower1); col.addView(cPower2); col.addView(cPower3)
+
+        label("Combo: arrastos individuais, da direita para a esquerda")
+        label("Arrastos por ciclo (padrão 8)")
+        val eComboCount = num(cfg.comboSwipesPerCycle)
+        label("Duração de cada arrasto em ms (padrão 180)")
+        val eComboDuration = num(cfg.comboSwipeDurationMs)
+        label("Intervalo máximo entre inícios em ms (padrão 250; adapta ao ciclo)")
+        val eComboInterval = num(cfg.comboSwipeIntervalMs)
+        label("Duração-alvo do ciclo em ms (padrão 1800)")
+        val eComboCycle = num(cfg.comboCycleMs)
+        label("Depois do poder, pausa o combo por 50 ms; leitura paralela a cada 15 ms. Minigame: até 2,5 s.")
+        label("O cronômetro do especial reinicia visualmente a cada 35 s.")
+
+        label("EQUIPE E EQUIPAMENTOS")
+        label("Personagens: segundos em cada direção antes de inverter (3 a 120; padrão 25)")
+        val ePhase = num(cfg.phaseSec)
+        label("Equipamentos: segundos em cada direção antes de inverter (3 a 120; padrão 30)")
+        val eEquipmentPhase = num(cfg.equipmentPhaseSec)
+
+        label("RECONHECIMENTO")
+        val cArtRecognition = CheckBox(this).apply {
+            text = "Usar reconhecimento visual de personagens/equipamentos"
+            isChecked = cfg.artMode > 0
+        }
+        col.addView(cArtRecognition)
+        label("Pontuação mínima para aceitar a arte quando o nome não é lido (%, padrão 50)")
+        val eArtAccept = num(cfg.artAccept)
+
+        label("AVANÇADO")
+        label("Tamanho da captura (% da tela, 30 a 100; vale ao iniciar a captura, padrão 100)")
+        val eCap = num(cfg.captureScalePct)
+        val cBar = CheckBox(this).apply { text = "Reconhecer minigame da barra"; isChecked = cfg.barGame }
+        val cRecord = CheckBox(this).apply { text = "Coletar quadros do combate para diagnóstico"; isChecked = cfg.record }
+        col.addView(cBar); col.addView(cRecord)
         btn("Salvar configurações") {
-            cfg.fightTarget = eFights.text.toString().toIntOrNull() ?: 0
-            cfg.power1AfterSec = eP1.text.toString().toIntOrNull() ?: 0
-            cfg.comboSwipes = eSwipes.text.toString().toIntOrNull() ?: 6
-            cfg.powerPct = ePow.text.toString().toIntOrNull() ?: 55
+            cfg.fightTarget = (eFights.text.toString().toIntOrNull() ?: 0).coerceIn(0, 1000)
+            cfg.power1AfterSec = (eP1.text.toString().toIntOrNull() ?: 0).coerceIn(0, 3600)
+            cfg.comboSwipesPerCycle = (eComboCount.text.toString().toIntOrNull() ?: 8).coerceIn(1, 20)
+            cfg.comboSwipeDurationMs = (eComboDuration.text.toString().toIntOrNull() ?: 180).coerceIn(20, 500)
+            cfg.comboSwipeIntervalMs = (eComboInterval.text.toString().toIntOrNull() ?: 250)
+                .coerceIn(cfg.comboSwipeDurationMs, 2000)
+            cfg.comboCycleMs = (eComboCycle.text.toString().toIntOrNull() ?: 1800).coerceIn(300, 10_000)
+            cfg.powerPct = (ePow.text.toString().toIntOrNull() ?: 55).coerceIn(1, 100)
             cfg.captureScalePct = (eCap.text.toString().toIntOrNull() ?: 100).coerceIn(30, 100)
-            cfg.artMode = (eArtMode.text.toString().toIntOrNull() ?: 2).coerceIn(0, 2)
+            cfg.artMode = if (cArtRecognition.isChecked) 2 else 0
             cfg.artAccept = (eArtAccept.text.toString().toIntOrNull() ?: 50).coerceIn(10, 99)
             cfg.phaseSec = (ePhase.text.toString().toIntOrNull() ?: 25).coerceIn(3, 120)
             cfg.equipmentPhaseSec = (eEquipmentPhase.text.toString().toIntOrNull() ?: 30).coerceIn(3, 120)
