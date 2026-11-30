@@ -132,13 +132,13 @@ class TeamSwap(
     /** Lê primeiro a metade esquerda e só analisa a direita se nenhum alvo pendente aparecer. */
     private suspend fun readGearListBoosted(b: Bitmap, pending: List<Target>): Screen {
         var startedAt = System.nanoTime()
-        // A faixa de nome/arte da lista fica no terço inferior; reduzir altura e largura acelera o OCR.
-        val left = text.read(b, 0f, 0.59f, 0.56f, 0.92f, maxWidth = 720)
+        // Mantém o recorte inferior em duas metades, mas preserva resolução maior para os nomes pequenos das cartas.
+        val left = text.read(b, 0f, 0.59f, 0.56f, 0.92f, maxWidth = 960)
         Perf.addUs("equipment_ocr_left", (System.nanoTime() - startedAt) / 1000)
         if (pending.any { findGearName(left, it, yMin = equipLayout.stripMinY) != null }) return left
         if (pending.any { findGearCard(b, left, it, equipLayout.stripMinY, phase = 0) != null }) return left
         startedAt = System.nanoTime()
-        val right = text.read(b, 0.44f, 0.59f, 1f, 0.92f, maxWidth = 720)
+        val right = text.read(b, 0.44f, 0.59f, 1f, 0.92f, maxWidth = 960)
         Perf.addUs("equipment_ocr_right", (System.nanoTime() - startedAt) / 1000)
         return Screen(left.words + right.words)
     }

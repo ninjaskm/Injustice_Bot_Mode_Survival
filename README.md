@@ -38,7 +38,7 @@ Na tela “CRIE SUA EQUIPE”, o bot arrasta os três personagens e toca no lado
 
 ## 3. Combate e tempos atuais
 
-Referência do código da **v0.167**:
+Referência do código da **v0.168**:
 
 | Ação | Comportamento |
 |---|---|
@@ -71,7 +71,7 @@ Os alvos são fixos em `TeamCatalog.kt`:
 - **Time 1:** Apocalipse (Contenção), Flash Reverso, Nevasca.
 - **Time 2:** Caçador de Marte (Noite Mais Densa, nível 50), Cavaleiro Arkham, Batman (Ninja).
 
-Os equipamentos dos times também estão nesse arquivo. No time 2, o Caçador usa Bastões de Escrima Energizados, Capacete Divino do Quarto Mundo e Traje do Caçador de Marte; o Batman usa Placa Peitoral Divina do Quarto Mundo, Maça Divina do Quarto Mundo e Armadura Peitoral LexCorp V2. A armadura fica apenas no Batman para evitar disputar a mesma cópia com o Caçador. A rolagem de equipamentos percorre 30 s em cada direção antes de inverter, por padrão. Para trocar os personagens-alvo ou a ordem, edite `targets`/`team1`; mantenha as linhas correspondentes de `equip1`/`equip2` na mesma ordem. Fotos de referência só são necessárias para desambiguar arte difícil; mantenha-as nos diretórios de assets correspondentes e atualize os índices do catálogo.
+Os equipamentos dos times também estão nesse arquivo. No time 2, o Caçador usa Bastões de Escrima Energizados, Capacete Divino do Quarto Mundo e Traje do Caçador de Marte; o Batman usa Placa Peitoral Divina do Quarto Mundo, Maça Divina do Quarto Mundo e Armadura Peitoral LexCorp V2. A armadura fica apenas no Batman para evitar disputar a mesma cópia com o Caçador. A rolagem de equipamentos percorre 30 s em cada direção antes de inverter, por padrão; o OCR da lista usa recortes de até 960 px para ler melhor os nomes dos cartões. Para trocar os personagens-alvo ou a ordem, edite `targets`/`team1`; mantenha as linhas correspondentes de `equip1`/`equip2` na mesma ordem. Fotos de referência só são necessárias para desambiguar arte difícil; mantenha-as nos diretórios de assets correspondentes e atualize os índices do catálogo.
 
 ## 5. Diagnóstico e validação
 
@@ -95,6 +95,6 @@ Há testes unitários de decisão e testes instrumentados de replay visual em `a
 ## 7. Documentos relacionados
 
 - [CONTEXTO.md](CONTEXTO.md): regras estáveis e referência a imagens externas.
-- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.167, funcionamento relatado e falhas a investigar.
+- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.168, funcionamento relatado e falhas a investigar.
 
 Se houver divergência, o código é a fonte de verdade para o comportamento executado; confirme qualquer mudança nos arquivos indicados na seção 6.
