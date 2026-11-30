@@ -21,6 +21,7 @@ import kotlin.random.Random
 /** Tipos de tela de menu e autorização de roleta. Regras puras de minigame ficam em CombatDecision. */
 private enum class MenuPrep { CONTINUAR, LOBBY_SOBREVIVENCIA }
 private enum class RoulettePermit { SCREEN_RECOGNIZED, LUTAR_PREINIT }
+private const val MINIGAME_CLASSIFICATION_GRACE_MS = 350L
 data class BrainDebugSnapshot(val currentScreen: String, val expectedScreen: String, val attempt: String)
 
 private enum class Sc { COMBATE, AVANCAR, CONTINUAR, FECHAR, CONFIRMA, ZONA_FANTASMA, LOBBY_MORTO, LOBBY_VIVO, ROLETA, HOME, EQUIPE_VAZIA, DETALHE, EQUIPAMENTO, DESCONHECIDA }
@@ -1211,7 +1212,7 @@ class Brain(
                 if (!scanArmed && CombatDecision.shouldArmMinigame(slot, gestureSent = sent)) {
                     evAfter = lastTapAt
                     markPower(slot)
-                    miniClassificationUntil = lastTapAt + 700L
+                    miniClassificationUntil = lastTapAt + MINIGAME_CLASSIFICATION_GRACE_MS
                     debugCurrentScreen = "Lendo minigame"
                     scanArmed = true
                     if (slot == PowerSlot.ULT) break
@@ -1220,7 +1221,7 @@ class Brain(
             if (attempt < attempts - 1 && sent && confirmPowerConsumed(slot, lastTapAt, timeoutMs = 250L)) break
             if (attempt < attempts - 1) delay(25L)
         }
-        // Após o primeiro toque, segura o combo por 700 ms; o vigia continua lendo em paralelo.
+        // Após o primeiro toque, segura o combo por no máximo 350 ms; o vigia lê o evento em paralelo.
         val resetsTimer = slot == PowerSlot.FIRST || slot == PowerSlot.SECOND
         if (gestureSent && resetsTimer && confirmingTimedPowerUse.compareAndSet(false, true)) {
             pendingPowerSlot = slot
