@@ -1,6 +1,6 @@
 # Estado e pendências do bot
 
-Checkpoint de referência: **v0.160**, conforme o APK gerado em 29/11/2026. Os itens abaixo refletem o comportamento relatado pelo usuário; ainda precisam de validação em jogo após cada correção.
+Checkpoint de referência: **v0.161**, conforme o APK gerado em 29/11/2026. Os itens abaixo refletem o comportamento relatado pelo usuário; ainda precisam de validação em jogo após cada correção.
 
 ## Funcionando segundo o usuário
 
@@ -14,7 +14,7 @@ Checkpoint de referência: **v0.160**, conforme o APK gerado em 29/11/2026. Os i
 
 ## Pendências para investigar
 
-- **Combo:** às vezes para completamente e só volta depois que usa um especial. Medir também o intervalo real entre arrastos, que parece maior que o configurado.
+- **Combo:** código alterado na v0.161 para descartar apenas o arrasto cancelado pelo Android e continuar o ciclo, sem repetir aquele gesto. Validar em jogo se isso elimina as paradas totais e medir o intervalo real entre arrastos, que parece maior que o configurado.
 - **Equipe 2:** equipagem quase funciona; verificar possível conflito de equipamentos entre Caçador de Marte e Batman.
 - **Troca de personagem no lobby:** investigar a demora de vários segundos para abrir o segundo personagem depois de equipar o primeiro. Os 120 ms fixos antes do toque não explicam a demora; verificar reconhecimento do lobby, identificação do cartão e confirmação da tela de equipamento.
 - **Rolagem de equipamentos:** o tempo/ritmo da rolagem pode deixar equipamentos disponíveis sem leitura. Aumentar o tempo para identificar os itens da lista e conferir que todos são percorridos.

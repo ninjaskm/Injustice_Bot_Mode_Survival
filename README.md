@@ -38,11 +38,11 @@ Na tela “CRIE SUA EQUIPE”, o bot arrasta os três personagens e toca no lado
 
 ## 3. Combate e tempos atuais
 
-Referência do código da **v0.160**:
+Referência do código da **v0.161**:
 
 | Ação | Comportamento |
 |---|---|
-| Combo | 8 arrastos individuais por ciclo de 2 s; cada arrasto dura 180 ms, começa a cada 250 ms e vai da direita para a esquerda. Não agrupa gestos e não repete um arrasto cancelado pelo Android. |
+| Combo | 8 arrastos individuais por ciclo de 2 s; cada arrasto dura 180 ms, começa a cada 250 ms e vai da direita para a esquerda. Não agrupa gestos; um arrasto cancelado é descartado sem encerrar o combo. |
 | Interrupções do combo | Confere poderes entre gestos; sondagens pequenas procuram Zona Fantasma e AVANÇAR a cada 150 ms. |
 | Bolinha | Até 3,3 s; toque de 4 ms, intervalo de 1 ms e atualização da posição a cada ~20 ms. |
 | Barra | Até 3,3 s; toque de 4 ms, intervalo de 1 ms e conferência da forma a cada ~20 ms. |
@@ -93,6 +93,6 @@ Há testes unitários de decisão e testes instrumentados de replay visual em `a
 ## 7. Documentos relacionados
 
 - [CONTEXTO.md](CONTEXTO.md): regras estáveis e referência a imagens externas.
-- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.160, funcionamento relatado e falhas a investigar.
+- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.161, funcionamento relatado e falhas a investigar.
 
 Se houver divergência, o código é a fonte de verdade para o comportamento executado; confirme qualquer mudança nos arquivos indicados na seção 6.

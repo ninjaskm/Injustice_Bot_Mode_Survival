@@ -1361,11 +1361,12 @@ class Brain(
             // Se o Android cancelar o gesto, não repete o mesmo arrasto.
             val sent = g.swipe(x1, y, x2, y, duration)
             if (!sent) {
-                say("O Android cancelou um arrasto do combo; seguindo sem repetir esse gesto.")
-                return
+                if (paused) return
+                say("O Android cancelou um arrasto; descartando só esse gesto e mantendo o combo.")
+            } else {
+                done++
+                if (comboInterrupt(g, w, h, th)) return
             }
-            done++
-            if (comboInterrupt(g, w, h, th)) return
 
             // Oito inícios espaçados a cada 250 ms cabem no ciclo de 2 s.
             val untilNext = strokeStartedAt + 250L
