@@ -74,7 +74,7 @@ internal object TeamCatalog {
     )
 
     val equip2 = listOf(
-        listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
+        listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Capacete Divino do Quarto Mundo", "DIVINO"),
             gear("Traje do Caçador de Marte", "CACADOR")),
         listOf(gear("Rifle Personalizado", "PERSONALIZADO", artKey = "RIFLE"), gear("Kama do Reino Inferior", "KAMA"),
             gear("Estrela da Manhã de Metal Enésimo", "MANHA")),
@@ -84,12 +84,12 @@ internal object TeamCatalog {
 
     // Os índices acompanham a ordem de team1.
     val equip1 = listOf(
-        listOf(gear("Bastões de Escrima Energizados", "BASTOES"), gear("Estrela da Manhã de Metal Enésimo", "MANHA"),
+        listOf(gear("Rifle Personalizado", "PERSONALIZADO", artKey = "RIFLE"), gear("Marca de Lady Shiva", "SHIVA"),
+            gear("Bastões de Escrima Energizados", "BASTOES")),
+        listOf(gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"), gear("Traje do Caçador de Marte", "CACADOR"),
             gear("Kama do Reino Inferior", "KAMA")),
-        listOf(gear("Rifle Personalizado", "PERSONALIZADO", artKey = "RIFLE"), gear("Armadura Peitoral LexCorp V2", "ARMADURA", notSub = "V1"),
-            gear("Traje de Hipervelocidade Revestido", "REVESTIDO")),
         listOf(gear("Placa Peitoral Divina do Quarto Mundo", "PLACA"), gear("Maça Divina do Quarto Mundo", "MACA"),
-            gear("Capacete Divino do Quarto Mundo", "DIVINO")),
+            gear("Manoplas LexCorp V2", "MANOPLAS", notSub = "V1")),
     )
 
     val lobbyCardX = floatArrayOf(0.1435f, 0.305f, 0.466f)

@@ -27,5 +27,5 @@ Este arquivo guarda regras duradouras para manutenção do Bot Sobrevivente. Par
 ## 3. Mapa da documentação
 
 - [README.md](README.md): guia de uso, parâmetros ativos, times e mapa dos módulos.
-- [PLANO_PERFORMANCE.md](PLANO_PERFORMANCE.md): implementação atual, validação e diagnóstico.
-- Se a informação mudar com uma nova versão, mantenha-a no README/PLANO e preserve aqui somente os princípios estáveis.
+- [PENDENCIAS.md](PENDENCIAS.md): estado relatado pelo usuário e problemas que ainda precisam de investigação.
+- Se a informação mudar com uma nova versão, atualize README/PENDENCIAS e preserve aqui somente os princípios estáveis.

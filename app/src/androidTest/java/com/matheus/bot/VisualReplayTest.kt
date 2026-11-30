@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
@@ -20,6 +21,30 @@ class VisualReplayTest {
 
     private fun frame(name: String): Bitmap = assets.open("replay/$name").use {
         requireNotNull(BitmapFactory.decodeStream(it)) { "Não foi possível abrir replay/$name" }
+    }
+
+    @Test fun minigamePromptOcrReplayClassifiesEveryVisibleInstruction() {
+        val prompts = listOf(
+            "minigame-pingpong.jpg" to MiniGameKind.PING_PONG,
+            "minigame-swipe.jpg" to MiniGameKind.SETA,
+            "minigame-circle.jpg" to MiniGameKind.TOQUE,
+        )
+        val vision = TextVision()
+        for ((file, expected) in prompts) {
+            frame(file).useBitmap { bitmap ->
+                val event = runBlocking {
+                    vision.read(bitmap, 0.42f, 0.12f, 0.98f, 0.36f, maxWidth = 960)
+                }
+                val recognized = CombatDecision.minigame(event, allowGenericBar = true)
+                val text = event.words.joinToString(" ") { it.text }
+                assertEquals("$file: OCR='$text'", expected, recognized)
+            }
+        }
+        // A barra compartilha a instrução TOQUE RÁPIDO com a bolinha. O tipo só se define pela forma.
+        assertEquals(MiniGameKind.TOQUE,
+            CombatDecision.minigame(Screen(listOf(Word("TOQUE", .7f, .2f, .1f, .05f), Word("RAPIDO", .8f, .2f, .1f, .05f))), true))
+        assertEquals(MiniGameKind.BARRA,
+            CombatDecision.minigame(Screen(listOf(Word("ENCHER", .7f, .2f, .1f, .05f), Word("BARRA", .8f, .2f, .1f, .05f))), true))
     }
 
     @Test fun miniGamesDetectAndMeasureFrameCost() {

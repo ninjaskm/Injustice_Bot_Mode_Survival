@@ -21,9 +21,13 @@ import kotlin.random.Random
 /** Tipos de tela de menu e autorização de roleta. Regras puras de minigame ficam em CombatDecision. */
 private enum class MenuPrep { CONTINUAR, LOBBY_SOBREVIVENCIA }
 private enum class RoulettePermit { SCREEN_RECOGNIZED, LUTAR_PREINIT }
+private const val MINIGAME_CLASSIFICATION_GRACE_MS = 50L
+private const val MINIGAME_EXECUTION_LIMIT_MS = 2500L
+private const val FIGHT_NUMBER_PRESTART_MS = 500L
+private const val FIGHT_NUMBER_SCAN_MS = 20_000L
 data class BrainDebugSnapshot(val currentScreen: String, val expectedScreen: String, val attempt: String)
 
-private enum class Sc { COMBATE, AVANCAR, CONTINUAR, FECHAR, CONFIRMA, LOBBY_MORTO, LOBBY_VIVO, ROLETA, HOME, EQUIPE_VAZIA, DETALHE, EQUIPAMENTO, DESCONHECIDA }
+private enum class Sc { COMBATE, AVANCAR, CONTINUAR, FECHAR, CONFIRMA, ZONA_FANTASMA, LOBBY_MORTO, LOBBY_VIVO, ROLETA, HOME, EQUIPE_VAZIA, DETALHE, EQUIPAMENTO, DESCONHECIDA }
 
 /**
  * "Cérebro": a cada ciclo LÊ a tela (texto dos botões + formas/cores), descobre em que
@@ -42,13 +46,24 @@ class Brain(
     @Volatile private var pausedFlag = true
     /** Chamado quando o estado pausado/rodando muda (inclusive quando o próprio bot pausa), para o botão do painel acompanhar. */
     var onPausedChange: (Boolean) -> Unit = {}
+    /** Linha independente do painel para o cronômetro do especial, sem sobrescrever o estado/minigame. */
+    var onSpecialTimerUpdate: (String) -> Unit = {}
     private var paused: Boolean
         get() = pausedFlag
         set(v) { if (pausedFlag != v) { pausedFlag = v; if (v) Session.inc("pausas"); onPausedChange(v) } }
     val isPaused: Boolean get() = pausedFlag
     private var job: Job? = null
-    private var fights = 0
+    private var specialTimerJob: Job? = null
+    @Volatile private var fights = 0
+    /** Início da janela de até 20 s para analisar a faixa do número do lobby em background. */
+    private var fightNumberWaitStartedAt = 0L
+    @Volatile private var lobbyImageRound: Int? = null
+    @Volatile private var lobbyImageRoundAt = 0L
+    @Volatile private var lobbyNumberScanStartedAt = 0L
+    private var lobbyNumberVisionJob: Job? = null
     private var unknown = 0
+    private var unknownSince = 0L
+    private var lastJokerProbeAt = 0L
     private var deadVotes = 0
     @Volatile private var last: Sc? = null
     private var stopAfter = false
@@ -65,11 +80,18 @@ class Brain(
     private var tossDebug = 0
     private var arrowDebug = 0
     private var evDebug = 0
+    private var ballTapRemainderPct = 0
+    private var barTapRemainderPct = 0
     private var lastProbe = 0L
+    private var lastComboMenuProbeAt = 0L
     /** Releitura OCR completa periódica para recuperar telas/transições que o reconhecimento visual não detectou. */
     private var lastMandatoryScreenReadAt = 0L
+    /** Um arrasto aceito por entrada na zona: repetir durante a animação pode inverter a navegação. */
+    private var ghostZoneSwipeSent = false
     /** O minigame que acabou de rodar parou porque já apareceu OUTRO: o próximo não deve esperar o bloqueio de 0,8 s. */
-    private var chainEv = false
+    /** Tipo de minigame visto durante o executor atual; permanece guardado até iniciar o próximo executor. */
+    @Volatile private var queuedMiniKind: MiniGameKind? = null
+    @Volatile private var lastCompletedMiniKind: MiniGameKind? = null
     private var noCombat = 0
     /** Toques seguidos para fechar a tela de detalhes do personagem (abriu sem querer). */
     private var detailTaps = 0
@@ -91,7 +113,7 @@ class Brain(
     private fun guardOn() { teamGuardUntil = now() + 90_000L }
     private fun guardOff() { teamGuardUntil = 0L }
     private var spinDebug = 0
-    private val swap = TeamSwap(cap, text, cfg, { paused }) { b, tag -> saveDebug(b, tag) }.also {
+    private val swap = TeamSwap(cap, text, cfg, { paused }, scope) { b, tag -> saveDebug(b, tag) }.also {
         it.say = { message -> trying(message); say(message) }
         it.artLog = { l -> artLog(l) }
     }
@@ -100,17 +122,28 @@ class Brain(
     private val evBusy = AtomicBoolean(false)
     @Volatile private var evScreen: Screen? = null
     @Volatile private var evAt = 0L
+    @Volatile private var activeMiniKind: MiniGameKind? = null
+    /** Fallback visual após poder: confirma seta/anel quando o OCR já localizou a instrução. */
+    @Volatile private var visualMiniKind: MiniGameKind? = null
+    @Volatile private var visualMiniAt = 0L
+    private var visualCandidateKind: MiniGameKind? = null
+    private var visualCandidateAt = 0L
+    private var visualCandidateX = 0f
+    private var visualCandidateY = 0f
+    private var visualCandidateDx = 0
+    private var visualCandidateDy = 0
+    private var lastVisualProbeAt = 0L
     @Volatile private var evBlockUntil = 0L
     /** Quadros anteriores ao último especial não podem disparar nem sobrescrever a leitura do minigame atual. */
     @Volatile private var evAfter = 0L
     private var lastShape = 0L
-    /** Janela em que um minigame pode aparecer: logo depois de o bot usar um poder (1, 2 ou 3). */
+    /** Janela ampliada para reconhecer o minigame inicial e outro que venha encadeado no mesmo especial. */
     @Volatile private var evWindowUntil = 0L
-    /** Pequena janela pós-poder na qual não inicia combo até classificar o evento ou confirmar que não há um. */
+    /** Curta janela após um poder em que o combo aguarda o início da leitura do minigame. */
     @Volatile private var miniClassificationUntil = 0L
-    private fun markPower() {
-        evWindowUntil = now() + 2000
-        android.util.Log.d("Brain", "Pré-início minigames: ultimate")
+    private fun markPower(slot: PowerSlot) {
+        evWindowUntil = now() + 5000
+        android.util.Log.d("Brain", "Pré-início minigames: poder ${slot.number}")
     }
     /** A partida pode abrir uma roleta depois do combate; a expectativa só acelera a leitura, nunca autoriza o arrasto. */
     @Volatile private var rouletteExpectedUntil = 0L
@@ -178,7 +211,7 @@ class Brain(
                 MenuPrep.LOBBY_SOBREVIVENCIA -> "Lobby da Sobrevivência"
                 null -> ""
             }
-            if (now() < evWindowUntil) pending += "Minigame após ultimate"
+            if (now() < evWindowUntil) pending += "Lendo minigame após poder"
             if (rouletteExpected()) pending += "Roleta após LUTAR/REPETIR"
             return BrainDebugSnapshot(debugCurrentScreen, pending.filter { it.isNotEmpty() }.joinToString(" + ").ifEmpty { "Nenhuma" }, debugAttempt)
         }
@@ -195,7 +228,7 @@ class Brain(
     private class Perceived(val ts: Long, val power: PowerObservation)
     @Volatile private var perceived: Perceived? = null
     private var watcherJob: Job? = null
-    /** true enquanto um minigame lê os quadros por conta própria: o vigia não disputa a CPU (só grava, se o modo de coleta estiver ligado). */
+    /** true enquanto um minigame lê os quadros por conta própria: o vigia não disputa a captura nem a CPU. */
     @Volatile private var watcherHold = false
     /** Nome do minigame em andamento (só para o .json da coleta). */
     @Volatile private var miniNow = ""
@@ -211,6 +244,10 @@ class Brain(
         idleMark = now(); stuckN = 0
         // Play sempre recomeça a navegação pelo estado visível da tela, sem reaproveitar uma roleta esperada antiga.
         last = null
+        fightNumberWaitStartedAt = 0L
+        stopLobbyNumberVision()
+        unknownSince = 0L
+        lastJokerProbeAt = 0L
         rouletteExpectedUntil = 0L
         team1ExpectedUntil = 0L; team1ProbeUntil = 0L
         menuPrep = null; menuPrepUntil = 0L; menuPrepProbeUntil = 0L
@@ -222,16 +259,38 @@ class Brain(
             fights = 0; unknown = 0; deadVotes = 0; last = null; stopAfter = false
             job = scope.launch { loop() }
         }
+        startSpecialTimerTicker()
         startWatcher()
         say("Rodando")
     }
 
     fun pause() { paused = true; trying("Pausado"); say("Pausado") }
-    fun stop() { job?.cancel(); watcherJob?.cancel(); Session.flush(debugDir, force = true) }
+    fun stop() { job?.cancel(); watcherJob?.cancel(); specialTimerJob?.cancel(); Session.flush(debugDir, force = true) }
 
     private fun now() = System.currentTimeMillis()
     /** Relógio monotônico: ajustes do relógio do aparelho não alteram o tempo desde a última ult. */
     private fun powerTimerNow() = SystemClock.elapsedRealtime()
+
+    /** Mantém o texto principal no estado de combate; o cronômetro tem uma linha e rotina próprias. */
+    private fun updateCombatStatus() {
+        say("Combate | lutas: $fights")
+        lastInfo = now()
+    }
+
+    /** Atualização isolada do cronômetro: continua inclusive enquanto a rotina principal executa um minigame. */
+    private fun startSpecialTimerTicker() {
+        if (specialTimerJob?.isActive == true) return
+        specialTimerJob = scope.launch {
+            while (currentCoroutineContext().isActive) {
+                val timerText = if (!paused && last == Sc.COMBATE && BotAccessibilityService.isTargetGameForeground()) {
+                    val seconds = ((powerTimerNow() - powerPolicy.lastPowerAt).coerceAtLeast(0L) / 1000L) % 35L
+                    "Especial há ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+                } else ""
+                onSpecialTimerUpdate(timerText)
+                delay(1000L)
+            }
+        }
+    }
 
     private suspend fun loop() {
         while (currentCoroutineContext().isActive) {
@@ -240,6 +299,7 @@ class Brain(
                 trimMaybe()
                 Session.flush(debugDir)
                 if (paused) { delay(200); continue }
+                consumeLobbyNumberResult()
                 val g = BotAccessibilityService.instance
                 if (g == null) {
                     if (now() - lastRecoveryNotice > 5000L) {
@@ -249,6 +309,18 @@ class Brain(
                     delay(1000)
                     continue
                 }
+                if (!BotAccessibilityService.isTargetGameForeground()) {
+                    if (now() - lastForegroundWaitNoticeAt >= 3000L) {
+                        val seen = BotAccessibilityService.foregroundPackage ?: "pacote não identificado"
+                        say("Aguardando Injustice (janela: $seen); leitura e ações suspensas.")
+                        lastForegroundWaitNoticeAt = now()
+                    }
+                    delay(200)
+                    continue
+                }
+                // O resultado visual do cabeçalho pode chegar depois do toque em LUTAR/REPETIR;
+                // aplique-o no ciclo principal sem interromper combate ou navegação.
+                consumeLobbyNumberResult()
                 val bmp = cap.latest()
                 if (bmp == null) { delay(100); continue }
                 val snap = Perf.time("snap") { Heur.snap(bmp) }
@@ -262,10 +334,10 @@ class Brain(
                     }
                     // A cada 5 s, força OCR da tela inteira mesmo durante combate. Isso permite reconhecer PARTIDA!/roleta
                     // quando a transição visual passa despercebida; probe evita classificar uma tela sem texto como menu.
-                    if (!guarded && now() - lastMandatoryScreenReadAt >= 5000L) {
+                    if (!guarded && now() >= miniClassificationUntil && now() - lastMandatoryScreenReadAt >= 5000L) {
                         lastMandatoryScreenReadAt = now()
                         menuTick(bmp, g, probe = true, forceFullRead = true)
-                        if (last in setOf(Sc.ROLETA, Sc.AVANCAR, Sc.CONTINUAR, Sc.FECHAR, Sc.CONFIRMA,
+                        if (last in setOf(Sc.ROLETA, Sc.AVANCAR, Sc.CONTINUAR, Sc.FECHAR, Sc.CONFIRMA, Sc.ZONA_FANTASMA,
                                 Sc.LOBBY_MORTO, Sc.LOBBY_VIVO, Sc.HOME, Sc.EQUIPE_VAZIA, Sc.DETALHE, Sc.EQUIPAMENTO)) {
                             continue
                         }
@@ -283,9 +355,10 @@ class Brain(
                     val fightish = strict || (!guarded && (recentMiniCue || (last == Sc.COMBATE && snap.isCombatLoose()) ||
                         (last == Sc.DESCONHECIDA && lastPur > 0.25)))
                     if (fightish) {
-                        // Com evidência fraca, de 1 em 1 s confere pelo texto se não é um menu de verdade (AVANÇAR, FECHAR...).
-                        val probeGap = if (rouletteExpected() && noCombat > 0) 200L else 1000L
-                        if (!strict && now() - lastProbe > probeGap) {
+                        // Mesmo com barras/cores residuais de combate, confere o OCR dos menus a cada 150 ms:
+                        // resultados e Zona Fantasma podem manter cores que satisfazem isCombat().
+                        val probeGap = 150L
+                        if (now() >= miniClassificationUntil && now() - lastProbe > probeGap) {
                             lastProbe = now()
                             menuTick(bmp, g, probe = true)
                             if (last != Sc.COMBATE && last != Sc.DESCONHECIDA) continue
@@ -297,9 +370,15 @@ class Brain(
                         // Continua batendo (inofensivo) e só de ~1 s em 1 s pergunta ao OCR se apareceu um botão
                         // (AVANÇAR, FECHAR...), sem mexer no estado se a tela não for reconhecida.
                         noCombat++
-                        val probeGap = if (rouletteExpected()) 200L else 1000L
-                        if (now() - lastProbe > probeGap) { lastProbe = now(); menuTick(bmp, g, probe = true) }
-                        if (last == Sc.COMBATE) combo(g, bmp.width, bmp.height)   // se o OCR achou um menu, `last` mudou
+                        val probeGap = 150L
+                        if (now() >= miniClassificationUntil && now() - lastProbe > probeGap) {
+                            lastProbe = now()
+                            menuTick(bmp, g, probe = true)
+                        }
+                        if (last == Sc.COMBATE) {
+                            if (now() < miniClassificationUntil) combatTick(bmp, snap, g)
+                            else combo(g, bmp.width, bmp.height)   // se o OCR achou um menu, `last` mudou
+                        }
                     } else {
                         menuTick(bmp, g)
                     }
@@ -328,6 +407,7 @@ class Brain(
     }
 
     private var combatStart = 0L
+    private var lastForegroundWaitNoticeAt = 0L
 
     /**
      * Chamado quando ficou [IDLE_LIMIT_MS] sem gesto. Esquece o estado (tela anterior, votos, bloqueios) e decide de novo pela tela
@@ -341,7 +421,9 @@ class Brain(
         if (stuckN <= 3) saveDebug(bmp, "parado_8s")
         say("Parado há 8s. Relendo a tela (tentativa $stuckN)...")
         last = null; deadVotes = 0; unknown = 0; detailTaps = 0
-        evScreen = null; evBlockUntil = 0L; chainEv = false; barConfirmed = null; barSeen = null
+        evScreen = null
+        visualMiniKind = null; visualCandidateKind = null
+        evBlockUntil = 0L; queuedMiniKind = null; lastCompletedMiniKind = null; barConfirmed = null; barSeen = null
         val before = BotAccessibilityService.lastGestureAt
         if (snap.isCombat()) combatTick(bmp, snap, g) else menuTick(bmp, g)
         if (BotAccessibilityService.lastGestureAt > before || paused) return
@@ -355,6 +437,16 @@ class Brain(
 
     private fun enter(sc: Sc) {
         if (sc == last) return
+        if (sc == Sc.DESCONHECIDA) {
+            if (unknownSince == 0L) unknownSince = now()
+        } else unknownSince = 0L
+        // Uma leitura transitória como DESCONHECIDA não cancela a tentativa de número já armada no lobby.
+        val lobbyNumberStillPending = lobbyNumberVisionJob?.isActive == true ||
+            (lobbyImageRound != null && now() - lobbyImageRoundAt in 0L..FIGHT_NUMBER_SCAN_MS)
+        if (sc != Sc.LOBBY_VIVO && sc != Sc.DESCONHECIDA && !lobbyNumberStillPending) {
+            fightNumberWaitStartedAt = 0L
+            stopLobbyNumberVision()
+        }
         if (last == Sc.COMBATE && combatStart > 0) { Session.add("combate_ms", now() - combatStart); combatStart = 0L }
         if (sc == Sc.AVANCAR) { fights++; Session.inc("lutas") }
         if (sc == Sc.COMBATE) {
@@ -383,6 +475,7 @@ class Brain(
             Sc.CONTINUAR -> "Vitória / recompensa"
             Sc.FECHAR -> "Janela de recompensa"
             Sc.CONFIRMA -> "Confirmação de recebimento"
+            Sc.ZONA_FANTASMA -> "Condições da Zona Fantasma"
             Sc.LOBBY_MORTO -> "Lobby: equipe derrotada"
             Sc.LOBBY_VIVO -> "Lobby da Sobrevivência"
             Sc.ROLETA -> "Roleta"
@@ -454,26 +547,116 @@ class Brain(
     private fun replacementScreen(s: Screen): Boolean =
         s.has("SUBSTITUICOES") && (s.has("CLASSIFICAR") || s.has("CONFIRMAR"))
 
-    /** Recupera o número da etapa quando o bot começa no meio da Sobrevivência e perdeu o contador da sessão. */
-    private fun syncFightNumber(s: Screen): Int? {
-        val top = s.words.filter { it.cy <= 0.16f }.sortedWith(compareBy<Word> { it.cy }.thenBy { it.cx })
-        val title = top.filter { it.text.contains("SOBREVIVENTE") }.maxByOrNull { it.text.length } ?: return null
-        val inline = Regex("SOBREVIVENTE\\D{0,8}(\\d{1,3})").find(title.text)?.groupValues?.getOrNull(1)?.toIntOrNull()
-        val titleRight = title.cx + title.w / 2f
-        val separate = top.asSequence()
-            .filter {
-                it.text.all(Char::isDigit) && it.text.length <= 3 && it.cy in (title.cy - 0.06f)..(title.cy + 0.06f) &&
-                    it.cx >= titleRight - 0.015f && it.cx <= titleRight + 0.07f &&
-                    kotlin.math.abs(it.cy - title.cy) <= 0.035f
+    private fun isGhostZone(s: Screen, frame: Bitmap): Boolean =
+        s.has("ZONA") && s.has("FANTASMA") &&
+            (s.has("CONDICOES") || s.has("BONUS")) &&
+            (hasYellowGhostBonus(frame) || s.has("BONUS X3"))
+
+    /** O BÔNUS X3 amarelo fica no cabeçalho central da Zona Fantasma; usa cor como confirmação visual. */
+    private fun hasYellowGhostBonus(frame: Bitmap): Boolean {
+        val left = (frame.width * 0.34f).toInt().coerceIn(0, frame.width - 1)
+        val right = (frame.width * 0.46f).toInt().coerceIn(left + 1, frame.width)
+        val top = (frame.height * 0.065f).toInt().coerceIn(0, frame.height - 1)
+        val bottom = (frame.height * 0.14f).toInt().coerceIn(top + 1, frame.height)
+        val width = right - left
+        val pixels = IntArray(width * (bottom - top))
+        frame.getPixels(pixels, 0, width, left, top, width, bottom - top)
+        var yellowPixels = 0
+        for (pixel in pixels) {
+            val red = Color.red(pixel)
+            val green = Color.green(pixel)
+            val blue = Color.blue(pixel)
+            if (red >= 175 && green >= 135 && blue <= 125 && red > green && green > blue * 1.2f) {
+                yellowPixels++
+                if (yellowPixels >= 8) return true
             }
-            .mapNotNull { it.text.toIntOrNull() }
-            .firstOrNull { it in 1..999 }
-        val visible = (inline ?: separate)?.takeIf { it in 1..999 } ?: return null
-        if (visible != fights) {
-            fights = visible
-            say("Referência da luta lida no título: $fights")
         }
-        return visible
+        return false
+    }
+
+    /** Atualiza o contador a partir do próximo número de luta reconhecido na faixa do título. */
+    private fun applyFightNumber(nextRound: Int): Int? {
+        if (nextRound !in 1..13) return null
+        val completed = FightProgress.completedBefore(nextRound) ?: return null
+        if (completed != fights) {
+            fights = completed
+            say("Lobby indica a próxima luta $nextRound; lutas concluídas: $fights")
+        }
+        return nextRound
+    }
+
+    /** Consome uma leitura visual pronta mesmo depois que o lobby já foi deixado para começar a luta. */
+    private fun consumeLobbyNumberResult(): Int? {
+        val number = lobbyImageRound?.takeIf { now() - lobbyImageRoundAt in 0L..FIGHT_NUMBER_SCAN_MS } ?: return null
+        val applied = applyFightNumber(number) ?: return null
+        fightNumberWaitStartedAt = 0L
+        return applied
+    }
+
+    /** Extrai apenas o algarismo da imagem do topo; a tela já foi classificada como lobby pelo fluxo principal. */
+    private fun startLobbyNumberVision(seedFrame: Bitmap) {
+        if (lobbyNumberVisionJob?.isActive == true ||
+            (lobbyNumberScanStartedAt != 0L && now() - lobbyNumberScanStartedAt in 0L..FIGHT_NUMBER_SCAN_MS)
+        ) return
+        lobbyImageRound = null
+        lobbyImageRoundAt = 0L
+        // Guarda a faixa do título no instante em que o lobby é reconhecido. O leitor usa
+        // somente esse retângulo em cada quadro novo, sem recapturar/OCRizar a tela inteira.
+        val seedRegion = FightNumberVision.captureTitleRegion(seedFrame) ?: return
+        lobbyNumberScanStartedAt = now()
+        val deadline = now() + FIGHT_NUMBER_SCAN_MS
+        lobbyNumberVisionJob = scope.launch(Dispatchers.Default) {
+            val votes = HashMap<Int, Int>()
+            var lastFrame: Bitmap? = null
+            var useSeed = true
+            try {
+                saveDebug(seedRegion, "lobby_numero_roi")
+                while (isActive && !paused && now() < deadline) {
+                    val frame = if (useSeed) seedFrame else {
+                        val captured = cap.latestFrame()
+                        val fresh = captured?.first
+                        if (fresh == null || fresh === lastFrame) {
+                            delay(15L)
+                            continue
+                        }
+                        fresh
+                    }
+                    useSeed = false
+                    lastFrame = frame
+                    val region = if (frame === seedFrame) seedRegion else FightNumberVision.captureTitleRegion(frame)
+                    if (region != null) {
+                        try {
+                            val number = FightNumberVision.readTitleRegion(region)
+                            if (number != null) votes[number] = (votes[number] ?: 0) + 1
+                            val leader = votes.maxByOrNull { it.value }
+                            val runnerUp = votes.asSequence().filter { it.key != leader?.key }.maxOfOrNull { it.value } ?: 0
+                            // Voto acumulado em quadros novos: exige cinco leituras e margem de três,
+                            // tolerando quadros sem dígito e evitando trocar 2 por 9 num palpite isolado.
+                            if (leader != null && leader.value >= 5 && leader.value - runnerUp >= 3) {
+                                if (lobbyImageRound != leader.key) {
+                                    android.util.Log.d("Brain", "Número da próxima luta ${leader.key} confirmado por ${leader.value} quadros do recorte")
+                                }
+                                lobbyImageRound = leader.key
+                                lobbyImageRoundAt = now()
+                            }
+                        } finally {
+                            if (region !== seedRegion && !region.isRecycled) region.recycle()
+                        }
+                    }
+                    delay(80L)
+                }
+            } finally {
+                if (!seedRegion.isRecycled) seedRegion.recycle()
+            }
+        }
+    }
+
+    private fun stopLobbyNumberVision() {
+        lobbyNumberVisionJob?.cancel()
+        lobbyNumberVisionJob = null
+        lobbyImageRound = null
+        lobbyImageRoundAt = 0L
+        lobbyNumberScanStartedAt = 0L
     }
 
     private suspend fun menuTick(
@@ -527,11 +710,13 @@ class Brain(
         } else {
             text.read(bmp)
         }
-        val fightNumber = syncFightNumber(s)
         val avancar = s.find("AVANCAR", yMin = 0.7f)
         val continuar = s.find("CONTINUAR", yMin = 0.75f)
-        // Popup "NOVA CARTA" (item ganho na roleta do Coringa etc.): o botão FECHAR fica embaixo do popup.
+        // Modais e avisos podem ter títulos diferentes. O botão FECHAR na faixa inferior basta;
+        // se o OCR da tela inteira não o localizar, relê essa faixa em maior escala.
         val fechar = s.find("FECHAR", yMin = 0.75f)
+            ?: text.read(bmp, 0.15f, 0.78f, 0.85f, 0.99f, maxWidth = 2048, scaleUp = 1.5f)
+                .find("FECHAR", yMin = 0.78f)
         val recompensa = s.find("ACEITAR", yMin = 0.35f)
             ?: s.find("COLETAR", yMin = 0.35f)
             ?: s.find("RESGATAR", yMin = 0.35f)
@@ -545,6 +730,9 @@ class Brain(
         val replacement = replacementScreen(s) || replacementScreen(
             text.read(bmp, 0.50f, 0f, 0.95f, 0.48f)
         )
+        val ghostZone = isGhostZone(s, bmp)
+        val nextProgressButton = avancar ?: continuar ?: fechar ?: recompensa
+        if (!ghostZone && nextProgressButton != null) ghostZoneSwipeSent = false
 
         when {
             replacement -> {
@@ -567,6 +755,23 @@ class Brain(
                     delay(800L)
                 }
             }
+            avancar != null -> {
+                enter(Sc.AVANCAR)
+                tapMenuVerified(bmp, g, avancar, sourceStillVisible = { it.find("AVANCAR", yMin = 0.7f) != null })
+            }
+            ghostZone && ghostZoneSwipeSent -> {
+                enter(Sc.ZONA_FANTASMA)
+                trying("Arrasto da Zona Fantasma já enviado; aguardando a próxima tela")
+                delay(120L)
+            }
+            ghostZone -> {
+                enter(Sc.ZONA_FANTASMA)
+                movePastGhostZone(bmp, g)
+            }
+            ghostZoneSwipeSent && nextProgressButton == null -> {
+                trying("Arrasto da Zona Fantasma já enviado; aguardando a tela de resultado")
+                delay(120L)
+            }
             // Confirmação do "Parar e receber": só age se reconhecer o texto de aviso (não existe EQUIPE aqui).
             receber != null && equipe == null &&
                 (s.has("OPTAR") || s.has("SAIR DO MODO") || s.has("TODAS AS RECOMPENSAS")) -> {
@@ -581,10 +786,6 @@ class Brain(
             fechar != null -> {
                 enter(Sc.FECHAR)
                 tapMenuVerified(bmp, g, fechar, sourceStillVisible = { it.find("FECHAR", yMin = 0.75f) != null })
-            }
-            avancar != null -> {
-                enter(Sc.AVANCAR)
-                tapMenuVerified(bmp, g, avancar, sourceStillVisible = { it.find("AVANCAR", yMin = 0.7f) != null })
             }
             continuar != null -> {
                 enter(Sc.CONTINUAR)
@@ -622,7 +823,7 @@ class Brain(
                 }
             }
             survivalLobbyCue(s, bmp) || receber != null && equipe != null ->
-                lobby(bmp, g, lutar, receber, fightNumber)
+                lobby(bmp, g, lutar, receber)
             sobrev != null && s.hasAny("BATALHA", "COLECAO", "LOJA") -> {
                 enter(Sc.HOME)
                 if (stopAfter) { say("Ciclo terminado."); paused = true }
@@ -653,6 +854,7 @@ class Brain(
                 }
                 if (stopAfter) {
                     enter(Sc.DESCONHECIDA); unknown++
+                    if (tryRecognizeJokerScreen(bmp, g, s)) { delay(250); return }
                     coringa(bmp, g, s)
                 } else {
                     // A leitura da faixa superior para roleta só roda se LUTAR/REPETIR armou esse fluxo.
@@ -674,12 +876,29 @@ class Brain(
                             saveDebug(bmp, "desconhecida_recuperacao")
                             say("Tela ainda desconhecida; tentando reconhecer de novo.")
                         }
+                        if (tryRecognizeJokerScreen(bmp, g, s)) { delay(250); return }
                     }
                 }
                 delay(250)
             }
         }
         delay(60)
+    }
+
+    /** A tela de condições da Zona Fantasma avança com um arrasto da direita para a esquerda. */
+    private suspend fun movePastGhostZone(source: Bitmap, g: BotAccessibilityService) {
+        val frame = cap.latest() ?: source
+        trying("Deslizando para sair da Zona Fantasma")
+        val sent = g.swipe(frame.width * 0.88f, frame.height * 0.52f,
+            frame.width * 0.42f, frame.height * 0.52f, 260L)
+        if (!sent) {
+            delay(200L)
+            return
+        }
+        // Não repete o gesto enquanto o OCR ainda reconhece a tela antiga: isso pode
+        // atingir a animação de transição e trazer a navegação de volta.
+        ghostZoneSwipeSent = true
+        trying("Aguardando a transição da Zona Fantasma para AVANÇAR")
     }
 
     private suspend fun createInitialTeam(g: BotAccessibilityService) {
@@ -824,11 +1043,10 @@ class Brain(
         g: BotAccessibilityService,
         lutarTxt: Word?,
         receber: Word?,
-        fightNumber: Int?,
     ) {
         // VALIDADORES DE TIME MORTO (dois, independentes): o X vermelho no botão central e a caveira+X nas 3 cartas.
         // Se o texto do botão não foi lido mas o anel vermelho está lá, o time está vivo: toca no centro do botão (x ~0,61 / y ~0,47).
-        // EXCETO se algum validador mostra a morte: aí o anel é do botão de time morto, não de LUTAR.
+        // EXCETO se os dois validadores mostram a morte: aí o anel é do botão de time morto, não de LUTAR.
         val xBtn = deadX(bmp)
         val xCards = deadCards(bmp)
         val xDead = xBtn || xCards
@@ -836,30 +1054,21 @@ class Brain(
         val strongDead = xBtn && xCards
         // O anel vermelho é evidência positiva do botão repetível. Um X vermelho isolado pode vir do brilho do
         // próprio anel; só o par de validadores de derrota veta o fallback visual.
-        val lutar: Word? = if (strongDead) null
-            else lutarTxt ?: if (ringVisible(bmp)) Word("REPETIR", 0.61f, 0.47f, 0.2f, 0.2f) else null
-        // O título do lobby informa qual etapa começa ao tocar LUTAR/REPETIR. Sem um número lido,
-        // não inicia: relê somente a faixa superior e espera outra captura para evitar avançar no escuro.
-        var round = fightNumber
-        if (lutar != null && round == null) {
-            // O painel flutuante pode cobrir o título no canto superior esquerdo. Esconde-o por um instante,
-            // captura um quadro limpo e lê o título em resolução nativa antes de decidir se pode iniciar.
-            showUi(false)
-            try {
-                delay(180)
-                val cleanFrame = cap.latest() ?: bmp
-                val header = text.read(cleanFrame, 0f, 0f, 0.85f, 0.16f, maxWidth = 2048)
-                round = syncFightNumber(header)
-            } finally {
-                showUi(true)
-            }
+        val visibleRing = ringVisible(bmp)
+        var round: Int? = null
+        val buttonLabel = lutarTxt?.let { if (TextVision.norm(it.text).contains("REPETIR")) "REPETIR" else "LUTAR" }
+        if (!strongDead && (buttonLabel != null || visibleRing)) enter(Sc.LOBBY_VIVO)
+        // O leitor começa ao reconhecer o lobby, não espera a classificação/leitura do botão.
+        if (!strongDead) startLobbyNumberVision(bmp)
+        if (!strongDead && (buttonLabel != null || visibleRing)) {
+            if (fightNumberWaitStartedAt == 0L) fightNumberWaitStartedAt = now()
+            round = consumeLobbyNumberResult()
+        } else if (strongDead) {
+            fightNumberWaitStartedAt = 0L
+            stopLobbyNumberVision()
         }
-        if (lutar != null && round == null) {
-            trying("Ainda não li o número no topo; vou tentar de novo antes de iniciar")
-            delay(180)
-            return
-        }
-        // A meta concluída tem prioridade mesmo se o time também morreu: segue pelo botão de receber.
+        val start = LobbyDecision.fightStart(buttonLabel, visibleRing, strongDead, round)
+        // PARAR E RECEBER é independente da leitura do número; respeita a meta sem aguardar o leitor paralelo.
         if (cfg.fightTarget > 0 && fights >= cfg.fightTarget) {
             deadVotes = 0
             trying("Meta atingida: parando e recebendo")
@@ -873,11 +1082,29 @@ class Brain(
             delay(900)
             return
         }
+        if (start != null && round == null) {
+            if (fightNumberWaitStartedAt == 0L) fightNumberWaitStartedAt = now()
+            val waitedMs = now() - fightNumberWaitStartedAt
+            if (waitedMs < FIGHT_NUMBER_PRESTART_MS) {
+                trying("Tentando ler o número por até 0,5 s antes de ${start.label}")
+                delay(minOf(50L, FIGHT_NUMBER_PRESTART_MS - waitedMs))
+                return
+            }
+            // O contador ainda pode ser atualizado pelo leitor paralelo durante 20 s; o toque nunca espera mais que 0,5 s.
+            trying("Iniciando ${start.label}; leitura do número continua em paralelo")
+        } else {
+            fightNumberWaitStartedAt = 0L
+        }
+        val lutar = when {
+            start == null -> null
+            lutarTxt != null -> lutarTxt
+            else -> Word(start.label, 0.61f, 0.47f, 0.2f, 0.2f)
+        }
         if (lutar != null) {
             deadVotes = 0
             enter(Sc.LOBBY_VIVO)
-            val label = if (TextVision.norm(lutar.text).contains("REPETIR")) "REPETIR" else "LUTAR"
-            trying("OCR leu $label; conferindo início da luta $round")
+            val label = start!!.label
+            trying("$label reconhecido; iniciando luta${round?.let { " $it" } ?: " (número não lido)"}")
             tapMenuVerified(bmp, g, lutar, sourceStillVisible = { observed ->
                 survivalLobbyCue(observed, cap.latest() ?: bmp)
             })
@@ -929,61 +1156,88 @@ class Brain(
         }
     }
 
-    /** Última Risada: só aceita/recolhe quando o OCR localiza um botão de ação. */
-    private suspend fun coringa(bmp: Bitmap, g: BotAccessibilityService, s: Screen) {
+    /** Só aceita/recolhe quando o OCR localiza um botão de ação. */
+    private suspend fun coringa(bmp: Bitmap, g: BotAccessibilityService, s: Screen, faceConfirmed: Boolean = false) {
         val ok = listOf("ACEITAR", "COLETAR", "RESGATAR", "CONTINUAR", "RECEBER")
             .firstNotNullOfOrNull { s.find(it, yMin = 0.4f) }
         if (ok != null) { tapW(g, ok, bmp); delay(1000); return }
-        trying("Recompensa não reconhecida; aguardando localizar um botão")
+        trying(if (faceConfirmed) "Tela do Coringa reconhecida; aguardando um botão seguro" else "Recompensa não reconhecida; aguardando localizar um botão")
+    }
+
+    /** Depois de 3 s sem classificar a tela, procura a referência da grande face do Coringa. */
+    private suspend fun tryRecognizeJokerScreen(bmp: Bitmap, g: BotAccessibilityService, s: Screen): Boolean {
+        if (unknownSince == 0L || now() - unknownSince < 3000L || now() - lastJokerProbeAt < 500L) return false
+        lastJokerProbeAt = now()
+        val score = JokerScreenVision.score(bmp) ?: return false
+        if (score < 0.68) return false
+        if (debugCurrentScreen != "Tela do Coringa") {
+            saveDebug(bmp, "joker_tela_reconhecida")
+            say("Tela do Coringa reconhecida pela face grande; procurando botão seguro.")
+        }
+        debugCurrentScreen = "Tela do Coringa"
+        coringa(bmp, g, s, faceConfirmed = true)
+        return true
     }
 
     // ---------------- Combate ----------------
     private suspend fun combatTick(bmp: Bitmap, snap: Snap, g: BotAccessibilityService) {
         if (paused) return
         enter(Sc.COMBATE)
-        powerPolicy.resetTimerIfOverdue(powerTimerNow())
         val w = bmp.width
         val h = bmp.height
 
-        // Mini-evento: o texto do canto superior direito diz qual é. A leitura (OCR) roda em segundo plano
-        // para não interromper o combo; aqui só consumimos o último resultado.
+        // Evento do minigame: OCR ou forma visual confirmada após qualquer poder. O percentual de dano não participa da decisão.
         scanEvent(bmp)
-        val ev = evScreen
-        if (ev != null && now() - evAt < 1500 && now() >= evBlockUntil) {
+        val queuedKind = queuedMiniKind
+        val ev = evScreen?.takeIf { now() - evAt in 0L..1500L }
+        val textKind = ev?.let(::miniOf)
+        val visualKind = visualMiniKind?.takeIf { now() - visualMiniAt in 0L..1200L }
+        // Texto ou movimento da agulha identifica pingue-pongue; formas estáveis resolvem seta/bolinha sem depender do OCR.
+        val kind = queuedKind ?: if (textKind == MiniGameKind.PING_PONG) textKind else visualKind ?: textKind
+        // Um segundo tipo diferente pode chegar logo após o executor acabar; não o descarte pelo bloqueio do primeiro.
+        val isQueued = queuedKind != null
+        if (kind != null && (isQueued || now() >= evBlockUntil || kind != lastCompletedMiniKind)) {
+            android.util.Log.d("Brain", "Minigame confirmado: $kind (${if (textKind == kind) "OCR" else "forma visual"})")
+            if (isQueued) queuedMiniKind = null
             evScreen = null
-            val kind = miniOf(ev)
-            if (kind != null) {
-                miniClassificationUntil = 0L
-                confirmTimedPowerUse(pendingPowerTapAt.get())
-                miniNow = kind.name
-                trying("Executando minigame ${kind.name.lowercase()}")
-                watcherHold = true
-                val acted: Boolean = try {
-                    when (kind) {
-                        MiniGameKind.PING_PONG -> { say("Minigame: ping pong"); pingPong(g, w, h) }
-                        MiniGameKind.SETA -> { say("Minigame: seta"); swipeEvent(g) }
-                        MiniGameKind.TOQUE -> touchGame(g, w, h, preferBar = false)
-                        MiniGameKind.BARRA -> {
-                            if (evDebug < 3) { saveDebug(bmp, "evento_barra"); evDebug++ }
-                            touchGame(g, w, h, preferBar = true)
-                        }
-                    }
-                } finally {
-                    watcherHold = false; miniNow = ""
-                }
-                if (paused) return
-                Session.inc("mini_${kind.name}_" + if (acted) "ok" else "falso")
-                // Se o texto disparou mas o minigame NÃO existia (a forma não apareceu), bloqueia por 3 s: antes o bloqueio era de
-                // 0,4 s e o mesmo texto falso voltava a interromper o combo depois de 1 arrasto, sem parar (combo "do zero" toda hora).
-                // Com minigame de verdade: bloqueio curto só para o mesmo texto não disparar de novo logo que ele acaba.
-                evBlockUntil = when {
-                    !acted -> now() + 3000
-                    chainEv || kind == MiniGameKind.PING_PONG -> 0L
-                    else -> now() + 400
-                }
-                chainEv = false
-                return
+            visualMiniKind = null
+            visualCandidateKind = null
+            lastCompletedMiniKind = null
+            miniClassificationUntil = 0L
+            miniNow = kind.name
+            debugCurrentScreen = when (kind) {
+                MiniGameKind.PING_PONG -> "Minigame: ping pong"
+                MiniGameKind.SETA -> "Minigame: seta"
+                MiniGameKind.TOQUE -> "Minigame: bolinha"
+                MiniGameKind.BARRA -> "Minigame: barra"
             }
+            trying("Executando minigame ${kind.name.lowercase()}")
+            activeMiniKind = kind
+            watcherHold = true
+            val acted: Boolean = try {
+                when (CombatDecision.minigameRoute(kind)) {
+                    MiniGameRoute.PING_PONG -> { say("Minigame: ping pong"); pingPong(g, w, h) }
+                    MiniGameRoute.ARROW_SWIPE -> { say("Minigame: seta"); swipeEvent(g) }
+                    MiniGameRoute.TOUCH_SHAPE -> touchGame(g, w, h, preferBar = false)
+                    MiniGameRoute.BAR_SHAPE -> {
+                        if (evDebug < 3) { saveDebug(bmp, "evento_barra"); evDebug++ }
+                        touchGame(g, w, h, preferBar = true)
+                    }
+                }
+            } finally {
+                watcherHold = false; miniNow = ""; activeMiniKind = null
+                debugCurrentScreen = "Combate"
+            }
+            if (paused) return
+            Session.inc("mini_${kind.name}_" + if (acted) "ok" else "falso")
+            lastCompletedMiniKind = kind
+            evBlockUntil = when {
+                queuedMiniKind != null -> 0L
+                !acted -> now() + 3000
+                kind == MiniGameKind.PING_PONG -> 0L
+                else -> now() + 400
+            }
+            return
         }
 
         // Gatilho pela FORMA (só a barra de encher), para quando o texto do evento já sumiu ou o OCR não leu: círculo pequeno
@@ -996,33 +1250,39 @@ class Brain(
         val bc = barConfirmed
         if (bc != null && cfg.barGame && now() - barConfirmedAt < 800 && now() >= evBlockUntil) {
             miniClassificationUntil = 0L
-            confirmTimedPowerUse(pendingPowerTapAt.get())
             barConfirmed = null
             if (barDebug < 3) { saveDebug(bmp, "barra_ok"); barDebug++ }
             say("Minigame: barra")
-            miniNow = "BARRA"; watcherHold = true
+            miniNow = "BARRA"
+            debugCurrentScreen = "Minigame: barra"
+            // O rótulo OCR pode continuar dizendo TOQUE RÁPIDO enquanto a forma confirma que é a barra.
+            activeMiniKind = evScreen?.let(::miniOf) ?: MiniGameKind.BARRA
+            watcherHold = true
             Session.inc("mini_BARRA_forma")
-            try { mash(g, w, h, bc) } finally { watcherHold = false; miniNow = "" }
-            evBlockUntil = now() + 1500; return
+            try { mash(g, w, h, bc) } finally {
+                watcherHold = false; miniNow = ""; activeMiniKind = null
+                debugCurrentScreen = "Combate"
+            }
+            lastCompletedMiniKind = MiniGameKind.BARRA
+            evBlockUntil = if (queuedMiniKind != null) 0L else now() + 1500
+            return
         }
 
-        // Não envia arrastos enquanto o OCR ainda está identificando o minigame recém-acionado pelo poder.
-        // Se não aparecer um evento classificável nessa janela curta, o combo pode continuar normalmente.
+        // A pausa fixa após o poder é curta; OCR/forma seguem sendo lidos pelo vigia em paralelo,
+        // e o fluxo acima entra no executor assim que um minigame é confirmado.
         if (now() < miniClassificationUntil) {
-            trying("Aguardando identificar o minigame")
-            delay(20L)
+            trying("Confirmando o poder e identificando o minigame")
+            delay(15L)
             return
         }
         miniClassificationUntil = 0L
+        if (debugCurrentScreen == "Lendo minigame" && now() >= evWindowUntil) debugCurrentScreen = "Combate"
 
         val th = cfg.powerPct / 100.0
         val v3 = snap.slotV(3); val v2 = snap.slotV(2); val v1 = snap.slotV(1)
         val p3 = snap.slotPink(3); val p2 = snap.slotPink(2); val p1 = snap.slotPink(1)
         val pinkTh = 0.04
-        if (now() - lastInfo > 1000) {
-            say("Combate | lutas: $fights | especial há ${(powerTimerNow() - powerPolicy.lastPowerAt).coerceAtLeast(0L) / 1000}s")
-            lastInfo = now()
-        }
+        if (now() - lastInfo > 1000) updateCombatStatus()
         val x3 = snap.slotBlocked(3); val x2 = snap.slotBlocked(2); val x1 = snap.slotBlocked(1)   // X vermelho = poder indisponível
         val c3 = !x3 && (p3 > pinkTh || v3 > th)
         val c2 = !x2 && (p2 > pinkTh || v2 > th)
@@ -1037,32 +1297,47 @@ class Brain(
         if (paused) return false
         val slot = powerPolicy.select(reading, powerTimerNow()) ?: return false
         perceived = null
-        markPower()
-        trying("Usando ultimate; aguardando minigame")
-        // Invalida texto antigo antes do toque. evAfter será atualizado ao terminar o gesto para descartar também
-        // OCRs que já estavam em andamento com quadros anteriores ao especial.
+        var scanArmed = false
+        trying("Usando poder ${slot.number}; lendo minigame")
+        // Qualquer especial pode abrir um minigame. Limpa sinais antigos antes do toque para
+        // o OCR/forma só relacionarem o evento ao poder que acabou de ser enviado.
         evScreen = null
         evAt = 0L
+        visualMiniKind = null
+        visualCandidateKind = null
         lastEvCheck = 0L
         evAfter = now()
+        evBlockUntil = 0L
+        queuedMiniKind = null
+        lastCompletedMiniKind = null
+        barSeen = null
+        barConfirmed = null
         var gestureSent = false
         var confirmationAfterMs = 0L
         var lastTapAt = 0L
-        // Reenvia o toque até três vezes. Depois de cada toque, dá tempo para o vigia confirmar consumo/minigame;
-        // se confirmar, interrompe a sequência para não continuar tocando na tela do minigame.
-        for (attempt in 0 until 3) {
+        // Ultimate é enviada uma vez para não tocar repetidamente sobre o minigame que acabou de abrir.
+        // Outros poderes mantêm as tentativas de confirmação existentes.
+        val attempts = if (slot == PowerSlot.ULT) 1 else 3
+        for (attempt in 0 until attempts) {
             val sent = g.tap(w * slot.xFraction, h * 0.905f)
             lastTapAt = now()
             if (sent) {
                 gestureSent = true
                 if (confirmationAfterMs == 0L) confirmationAfterMs = lastTapAt
+                if (!scanArmed && CombatDecision.shouldArmMinigame(slot, gestureSent = sent)) {
+                    evAfter = lastTapAt
+                    markPower(slot)
+                    miniClassificationUntil = lastTapAt + MINIGAME_CLASSIFICATION_GRACE_MS
+                    debugCurrentScreen = "Lendo minigame"
+                    scanArmed = true
+                    if (slot == PowerSlot.ULT) break
+                }
             }
-            if (attempt < 2 && sent && confirmPowerConsumed(slot, lastTapAt, timeoutMs = 120L)) break
-            if (attempt < 2) delay(25L)
+            if (attempt < attempts - 1 && sent && confirmPowerConsumed(slot, lastTapAt, timeoutMs = 250L)) break
+            if (attempt < attempts - 1) delay(25L)
         }
-        // Após a ultimate, segura o combo por até 300 ms para o vigia ler o texto/forma do minigame;
-        // assim que reconhece, combatTick o executa imediatamente e encerra esta espera.
-        if (gestureSent) miniClassificationUntil = now() + (if (slot == PowerSlot.ULT) 300L else 500L)
+        if (gestureSent) miniClassificationUntil = lastTapAt + MINIGAME_CLASSIFICATION_GRACE_MS
+        // Após o primeiro toque, mantém o combo interrompido por 50 ms; o vigia continua confirmando em paralelo.
         val resetsTimer = slot == PowerSlot.FIRST || slot == PowerSlot.SECOND
         if (gestureSent && resetsTimer && confirmingTimedPowerUse.compareAndSet(false, true)) {
             pendingPowerSlot = slot
@@ -1078,14 +1353,16 @@ class Brain(
                 }
             }
         }
-        // Um poder só interrompe o combo se o serviço realmente despachou o toque.
-        // Se todos os toques falharam, deixa o combatTick seguir para os arrastos.
+        // A leitura começa após o primeiro toque enviado; não reinicia a janela durante as tentativas de confirmação.
         if (!gestureSent) trying("Toque do poder não enviado; mantendo combo")
         return gestureSent
     }
 
-    /** Confirma que o jogo consumiu o poder 2, em vez de zerar o timer só porque o toque foi despachado pelo Android. */
-    private suspend fun confirmPowerConsumed(slot: PowerSlot, afterMs: Long, timeoutMs: Long = 700L): Boolean {
+    /**
+     * Confirma o consumo pelo estado dos slots do jogador, no lado esquerdo da tela.
+     * Aviso de minigame ou efeito visual do oponente não pode resetar o cronômetro.
+     */
+    private suspend fun confirmPowerConsumed(slot: PowerSlot, afterMs: Long, timeoutMs: Long = 1000L): Boolean {
         val deadline = now() + timeoutMs
         var lastFrameAt = 0L
         var spentFrames = 0
@@ -1100,11 +1377,7 @@ class Brain(
                     spentFrames = 0
                 }
             }
-            // Um minigame reconhecido após o toque também confirma que o especial foi aceito pelo jogo.
-            val event = evScreen
-            if (event != null && evAt > afterMs && now() - evAt < 600L && miniOf(event) != null) return true
-            if (barConfirmed != null && barConfirmedAt > afterMs) return true
-            delay(20L)
+            delay(15L)
         }
         return false
     }
@@ -1120,13 +1393,6 @@ class Brain(
         }
     }
 
-    /** Há um mini-evento já lido e ainda fresco? Usa os mesmos gatilhos do combatTick. O combo usa isto para sair cedo. */
-    private fun eventReady(): Boolean {
-        val ev = evScreen ?: return false
-        if (now() - evAt >= 1500 || now() < evBlockUntil) return false
-        return miniOf(ev) != null
-    }
-
     /**
      * ÚNICO lugar que decide qual minigame é, pelo texto do canto (a ordem importa):
      *  1) PING PONG (texto ARREMESSAR do jogo; seta que vai e volta) vem antes de tudo, para nunca virar o de arrastar;
@@ -1138,23 +1404,49 @@ class Brain(
     private fun miniOf(ev: Screen): MiniGameKind? =
         CombatDecision.minigame(ev, allowGenericBar = cfg.barGame && now() < evWindowUntil)
 
-    /** Intervalo entre leituras do texto do evento: rápido logo depois de usar um poder (minigame provável), lento no resto. */
-    private fun evGap(): Long = if (now() < evWindowUntil) 10L else 300L
+    /** Um segundo tipo confirmado durante a execução interrompe o minigame atual para executá-lo em seguida. */
+    private fun chainedMiniGameReady(): Boolean {
+        val event = evScreen?.takeIf { now() - evAt in 0L..1500L }
+        val textKind = event?.let(::miniOf)
+        val visualKind = visualMiniKind?.takeIf { now() - visualMiniAt in 0L..1200L }
+        val kind = if (textKind == MiniGameKind.PING_PONG) textKind else visualKind ?: textKind ?: return false
+        if (kind == activeMiniKind) return false
+        queueChainedMiniGame(kind)
+        return true
+    }
 
-    /** Lê só a faixa do evento em segundo plano, reduzida para 640 px para classificar o minigame mais rápido. */
+    private fun queueChainedMiniGame(kind: MiniGameKind) {
+        if (queuedMiniKind == null) {
+            queuedMiniKind = kind
+            android.util.Log.d("Brain", "Minigame encadeado guardado: $kind")
+        }
+    }
+
+    /** Intervalo entre leituras do texto do evento: rápido logo depois de usar um poder (minigame provável), lento no resto. */
+    // Dentro da janela, inicia nova leitura assim que a anterior termina e chega um quadro novo.
+    private fun evGap(): Long = if (now() < evWindowUntil) 0L else 300L
+
+    /** Lê só a faixa do evento em thread de trabalho, para não atrasar o ciclo do bot. */
     private fun scanEvent(bmp: Bitmap, capturedAt: Long = now()) {
         if (capturedAt < evAfter) return
+        // Fora da janela iniciada pelo poder, o combo só consulta a carga dos poderes entre arrastos.
+        // Mantém OCR durante um minigame ativo para identificar o próximo evento encadeado (ex.: seta -> ping pong).
+        if (!CombatDecision.shouldScanMinigame(now() < evWindowUntil, watcherHold)) return
         if (now() - lastEvCheck < evGap()) return
         if (!evBusy.compareAndSet(false, true)) return   // uma leitura por vez (o vigia, o combo e a seta chamam isto)
         lastEvCheck = now()
-        scope.launch {
+        scope.launch(Dispatchers.Default) {
             try {
-                // O recorte é pequeno e o texto do evento é grande; 640 px mantém as letras legíveis
-                // e corta a maior parte dos pixels que o OCR precisa processar nos quadros de combate.
-                val result = text.read(bmp, 0.42f, 0.12f, 0.98f, 0.36f, maxWidth = 640)
+                // Recorte apenas da faixa do aviso, em resolução menor; preserva letras grandes e reduz o trabalho do OCR.
+                val result = text.read(bmp, 0.48f, 0.08f, 0.98f, 0.36f, maxWidth = 512)
                 if (capturedAt >= evAfter) {
-                    evScreen = result
-                    evAt = capturedAt
+                    val kind = miniOf(result)
+                    if (kind != null && kind != activeMiniKind) {
+                        // Uma leitura textual específica já confirma a instrução; os executores validam a forma antes de agir.
+                        // Não exija uma segunda leitura: o aviso pode sumir durante a animação entre dois quadros OCR.
+                        evScreen = result
+                        evAt = capturedAt
+                    }
                 }
             } finally {
                 evBusy.set(false)
@@ -1162,57 +1454,99 @@ class Brain(
         }
     }
 
-    /**
-     * Combo em grupos de seis: cada arrasto dura 100 ms, espaça os inícios em cerca de 200 ms e pausa 500 ms após o grupo.
-     * Cada intervalo consulta poderes e minigames; qualquer poder elegível interrompe o ritmo e passa pela política atual.
-     */
+    /** Uma leitura válida após um poder interrompe cedo o combo para o combatTick executar o minigame. */
+    private fun miniGameReadyAfterUlt(): Boolean {
+        val allowedWindow = now() < evWindowUntil && now() >= evBlockUntil
+        val eventReady = evScreen?.let { now() - evAt in 0L..1500L && miniOf(it) != null } == true
+        val visualReady = visualMiniKind != null && now() - visualMiniAt in 0L..1200L
+        val barReady = barConfirmed != null && now() - barConfirmedAt in 0L..800L
+        return CombatDecision.shouldYieldComboForMinigame(allowedWindow, eventReady || visualReady, barReady)
+    }
+
+    /** Combo contínuo em ciclos de arrastos individuais; consulta poderes e minigames entre gestos. */
     private suspend fun combo(g: BotAccessibilityService, w: Int, h: Int) {
         trying("Executando combo")
         val th = cfg.powerPct / 100.0
-        val total = cfg.comboSwipes.coerceAtLeast(1)
+        val cycleMs = cfg.comboCycleMs.coerceIn(300, 10_000).toLong()
+        val requestedSwipes = cfg.comboSwipesPerCycle.coerceIn(1, 20)
+        val requestedDuration = cfg.comboSwipeDurationMs.coerceIn(20, 500).toLong()
+        // Se a configuração pedir mais tempo de gesto do que cabe no ciclo, reduz o número para
+        // o máximo fisicamente possível; com os padrões (8 x 180 ms em 1,8 s), mantém os oito.
+        val swipesPerCycle = minOf(requestedSwipes, (cycleMs / requestedDuration).toInt().coerceAtLeast(1))
+        val duration = requestedDuration.coerceAtMost(cycleMs)
+        val requestedInterval = cfg.comboSwipeIntervalMs.coerceIn(20, 2_000).coerceAtLeast(duration.toInt()).toLong()
+        // O intervalo configurado é um teto. Calcula o máximo que deixa o último gesto terminar
+        // dentro do ciclo: 1800 - 180 ms, distribuídos pelos 7 intervalos = 231 ms.
+        val maxIntervalToFit = if (swipesPerCycle > 1) {
+            ((cycleMs - duration) / (swipesPerCycle - 1)).coerceAtLeast(duration)
+        } else requestedInterval
+        val intervalMs = minOf(requestedInterval, maxIntervalToFit).coerceAtLeast(duration)
         var done = 0
-        var inCycle = 0
-        while (!paused && done < total) {
+        var cycleStartedAt = powerTimerNow()
+        while (!paused) {
             val strokeStartedAt = powerTimerNow()
-            val y = h * (0.38f + Random.nextFloat() * 0.27f)
-            val x1 = w * (0.56f + Random.nextFloat() * 0.08f)
-            val x2 = x1 + w * (0.14f + Random.nextFloat() * 0.06f) // máx ≈ 0,84: longe dos botões do Android
-            val duration = 100L
-            // No celular, gestos muito curtos às vezes terminavam antes de o jogo registrar o percurso todo.
-            // Um arrasto por gesto continua permitindo interromper o combo assim que o poder ficar pronto.
-            var sent = g.swipe(x1, y, x2, y, duration)
-            if (!sent && !paused) {
-                say("O Android cancelou um arrasto do combo; tentando novamente.")
-                delay(40L)
-                sent = g.swipe(x1, y, x2, y, 100L)
-            }
-            if (!sent) return
-            done++
-            inCycle++
-            if (comboInterrupt(g, w, h, th)) return
-
-            if (inCycle == 6 || done == total) {
-                // Pausa de 500 ms com checagem contínua: poder carregado ou minigame interrompe imediatamente.
-                inCycle = 0
-                if (waitComboPeriod(500L, g, w, h, th)) return
+            val y = h * (0.40f + Random.nextFloat() * 0.30f)
+            val distance = w * (0.28f + Random.nextFloat() * 0.08f) * 0.8f
+            // O combo de combate sempre arrasta da direita para a esquerda.
+            val x1 = w * (0.72f + Random.nextFloat() * 0.08f)
+            val x2 = x1 - distance
+            // Mantém um arrasto por gesto para poder interromper logo que algum poder fique pronto.
+            // Se o Android cancelar o gesto, não repete o mesmo arrasto.
+            val sent = g.swipe(x1, y, x2, y, duration)
+            if (!sent) {
+                if (paused) return
+                say("O Android cancelou um arrasto; descartando só esse gesto e mantendo o combo.")
             } else {
-                // Mantém cerca de 200 ms entre o início de cada arrasto do grupo.
-                val until = strokeStartedAt + 200L
-                val remaining = (until - powerTimerNow()).coerceAtLeast(0L)
-                if (remaining > 0 && waitComboPeriod(remaining, g, w, h, th)) return
+                if (comboInterrupt(g, w, h, th)) return
             }
+            // Uma tentativa cancelada também ocupa sua posição: descarta o gesto, sem repeti-lo.
+            done++
+            if (!sent && comboInterrupt(g, w, h, th)) return
+
+            if (done % swipesPerCycle == 0) {
+                // Não adiciona mais um intervalo depois do último gesto; só espera o fim do ciclo-alvo.
+                val cycleRemaining = (cycleStartedAt + cycleMs - powerTimerNow()).coerceAtLeast(0L)
+                if (cycleRemaining > 0 && waitComboPeriod(cycleRemaining, g, w, h, th)) return
+                cycleStartedAt = powerTimerNow()
+            } else {
+                // Ritmo adaptativo: respeita o intervalo configurado quando cabe; senão encurta
+                // apenas a pausa entre inícios para concluir o ciclo dentro do limite.
+                val untilNext = strokeStartedAt + intervalMs
+                val cadenceWait = (untilNext - powerTimerNow()).coerceAtLeast(0L)
+                if (cadenceWait > 0 && waitComboPeriod(cadenceWait, g, w, h, th)) return
+            }
+
         }
     }
 
-    /** Interrompe o ritmo para atender minigame ou poder elegível pelas regras atuais. */
+    /**
+     * Interrompe o ritmo para atender um poder; depois de um toque aceito na ult, também cede quando o evento é reconhecido.
+     * Fora dessa janela, não consulta minigame entre arrastos.
+     */
     private suspend fun comboInterrupt(g: BotAccessibilityService, w: Int, h: Int, th: Double): Boolean {
-        if (!evBusy.get() && now() - lastEvCheck >= evGap()) cap.latest()?.let { scanEvent(it) }
-        if (eventReady() || barReady()) return true
+        if (miniGameReadyAfterUlt()) return true
+        // O combo mantém suspenso o ciclo principal; sondagens pequenas permitem ceder para Zona Fantasma/AVANÇAR
+        // sem bloquear cada gesto com uma leitura OCR de tela inteira.
+        if (now() - lastComboMenuProbeAt >= 150L) {
+            lastComboMenuProbeAt = now()
+            val frame = cap.latest()
+            if (frame != null) {
+                val header = text.read(frame, 0.18f, 0f, 0.70f, 0.18f, maxWidth = 640)
+                val ghostCue = isGhostZone(header, frame)
+                val advanceCue = text.read(frame, 0.45f, 0.70f, 0.84f, 0.94f, maxWidth = 512)
+                    .find("AVANCAR") != null
+                if (ghostCue || advanceCue) {
+                    // Faz o ciclo principal reler e tratar a tela inteira assim que o combo ceder.
+                    lastProbe = 0L
+                    return true
+                }
+            }
+        }
         val power = freshPower(th, maxAgeMs = 50L)
         return power != null && useReadyPower(power, g, w, h)
     }
 
-    /** Aguarda o intervalo em fatias curtas, mantendo ativa a interrupção por ult e minigame. */
+    /** Aguarda o intervalo em fatias curtas, mantendo ativa a interrupção por poder. */
     private suspend fun waitComboPeriod(ms: Long, g: BotAccessibilityService, w: Int, h: Int, th: Double): Boolean {
         val until = powerTimerNow() + ms
         while (!paused) {
@@ -1223,10 +1557,6 @@ class Brain(
         }
         return true
     }
-
-    /** A forma da barra já foi confirmada pelo vigia e ainda está fresca? */
-    private fun barReady(): Boolean =
-        cfg.barGame && barConfirmed != null && now() - barConfirmedAt < 800 && now() >= evBlockUntil
 
     /** Poderes: usa a leitura do vigia se tiver até 300 ms; senão lê o quadro mais recente. Formato de Heur.power. */
     private fun freshPower(th: Double, maxAgeMs: Long = 300L): PowerObservation? {
@@ -1250,19 +1580,31 @@ class Brain(
         DebugStore.trim(debugDir)
     }
 
+    /** Distribui toques extras entre as rajadas para obter +20% sem alterar os intervalos. */
+    private fun tapCountWith20Percent(base: Int, forBar: Boolean): Int {
+        val accumulated = (if (forBar) barTapRemainderPct else ballTapRemainderPct) + base * 20
+        val extra = accumulated / 100
+        if (forBar) barTapRemainderPct = accumulated % 100 else ballTapRemainderPct = accumulated % 100
+        return base + extra
+    }
+
     /**
      * Vigia: enquanto o bot está em combate, lê CADA quadro novo (sem esperar o combo) só com recortes pequenos:
      *  - poderes (Heur.power) -> `perceived`, que o combo consulta entre arrastos e durante as pausas;
      *  - texto do evento (OCR em segundo plano, via scanEvent) -> evScreen;
      *  - forma da barra de encher (só na janela depois de um poder) -> barConfirmed;
      *  - coleta de quadros, se `record` estiver ligado.
-     * Ele só PERCEBE; quem age é o Brain. Quando um minigame está rodando (`watcherHold`) o vigia não lê poder/texto/barra.
+     * Ele só PERCEBE; quem age é o Brain. Durante minigame o executor mantém a captura e chama `scanEvent` para detectar encadeamento.
      */
     private suspend fun watch() {
         var lastBmp: Bitmap? = null
         val dataDir = File(debugDir, "dataset")
         while (currentCoroutineContext().isActive) {
-            if (paused || last != Sc.COMBATE) { perceived = null; delay(80); continue }
+            if (paused || last != Sc.COMBATE || !BotAccessibilityService.isTargetGameForeground()) {
+                perceived = null
+                delay(80)
+                continue
+            }
             // O minigame faz sua própria captura contínua. Não consuma quadros em paralelo enquanto ele está ativo.
             if (watcherHold) { delay(10); continue }
             val fr = cap.latestFrame()
@@ -1277,30 +1619,75 @@ class Brain(
                     PowerObservation.fromHeuristicArray(Heur.power(b, th, 0.04))
                 }
                 if (p != null) perceived = Perceived(fr.second, p)
+                watchVisualMiniGame(b)
                 watchBar(b)
                 if (cfg.record) record(b, fr.second, dataDir)
             } catch (e: Exception) {
                 // uma leitura ruim não pode derrubar o vigia
             }
-            // Cada quadro novo custa uma cópia de ~10 MB. Fora da janela de minigame (logo depois de usar um poder) 30 leituras por
+            // Cada quadro novo custa uma cópia de ~10 MB. Fora da janela de minigame (logo depois de usar a ult) 30 leituras por
             // segundo bastam para ver um poder carregar; dentro da janela, o ritmo máximo.
             delay(if (now() < evWindowUntil) 8L else 25L)
         }
     }
 
-    /** Forma da barra de encher: confirma com 2 leituras seguidas (< 0,7 s) praticamente no mesmo ponto, como antes fazia o combatTick. */
-    private fun watchBar(b: Bitmap) {
-        if (!(cfg.barGame && now() >= evBlockUntil && now() < evWindowUntil && now() - lastShape > 50)) return
-        lastShape = now()
-        // A forma sozinha não pode parar o combo: brilho de ataque e a ponta da seta imitam o círculo/haste.
-        // Só procura a barra quando o OCR recente já identificou um evento de toque/barra; seta e ping pong ficam fora.
-        val event = evScreen?.takeIf { now() - evAt in 0L..1500L }
-        val eventKind = event?.let(::miniOf)
-        if (eventKind != MiniGameKind.TOQUE && eventKind != MiniGameKind.BARRA) {
-            barSeen = null
-            barConfirmed = null
+    /** Usa a forma para confirmar o tipo depois que o OCR localizar a instrução do minigame. */
+    private fun watchVisualMiniGame(b: Bitmap) {
+        val n = now()
+        if (n >= evWindowUntil || n < evAfter || n < evBlockUntil || n - lastVisualProbeAt < 50L) return
+        if (visualMiniKind != null) return
+        val cue = evScreen?.takeIf { n - evAt in 0L..1500L }?.let(::miniOf) ?: return
+        lastVisualProbeAt = n
+
+        val arrow = if (cue == MiniGameKind.SETA) Heur.arrowFast(b) else null
+        if (arrow != null) {
+            confirmVisualMiniGame(MiniGameKind.SETA, arrow.cx, arrow.cy, arrow.dx, arrow.dy)
             return
         }
+        val ball = if (cue == MiniGameKind.TOQUE) detectBall(b) else null
+        if (ball != null && ball.x in 0.42f..0.82f && ball.y in 0.25f..0.78f) {
+            confirmVisualMiniGame(MiniGameKind.TOQUE, ball.x, ball.y, 0, 0)
+            return
+        }
+        if (n - visualCandidateAt > 300L) visualCandidateKind = null
+    }
+
+    /** Mantém o detector do replay como fallback se ballFast perder o anel na captura do aparelho. */
+    private fun detectBall(b: Bitmap): PointF? {
+        Heur.ballFast(b)?.let { return it }
+        val snap = Heur.snap(b)
+        return try { snap.ball() } finally { snap.release() }
+    }
+
+    /** Exige duas formas próximas para não confundir clarões de ataque com o alvo estável do minigame. */
+    private fun confirmVisualMiniGame(kind: MiniGameKind, x: Float, y: Float, dx: Int, dy: Int) {
+        val n = now()
+        if (kind == activeMiniKind) { visualCandidateKind = null; return }
+        val same = visualCandidateKind == kind && n - visualCandidateAt in 50L..700L &&
+            visualCandidateDx == dx && visualCandidateDy == dy &&
+            kotlin.math.abs(visualCandidateX - x) < 0.10f && kotlin.math.abs(visualCandidateY - y) < 0.10f
+        if (same) {
+            visualMiniKind = kind
+            visualMiniAt = n
+            visualCandidateKind = null
+            visualCandidateAt = 0L
+            return
+        }
+        visualCandidateKind = kind
+        visualCandidateAt = n
+        visualCandidateX = x
+        visualCandidateY = y
+        visualCandidateDx = dx
+        visualCandidateDy = dy
+    }
+
+    /** Forma da barra de encher, limitada à tela de toque rápido confirmada por OCR. */
+    private fun watchBar(b: Bitmap) {
+        if (!(cfg.barGame && now() >= evBlockUntil && now() < evWindowUntil && now() - lastShape > 50)) return
+        val cue = evScreen?.takeIf { now() - evAt in 0L..1500L }?.let(::miniOf)
+        if (cue != MiniGameKind.TOQUE && cue != MiniGameKind.BARRA) return
+        lastShape = now()
+        // Confirma pela própria forma; a janela pós-poder e o veto da seta limitam falsos positivos.
         val s = Heur.snap(b)
         val bp = try { s.barCircle() } finally { s.release() }
         // Como segundo veto, confira a seta azul antes de classificar a forma como barra.
@@ -1391,105 +1778,129 @@ class Brain(
     }
 
     /**
-     * TOQUE RÁPIDO: acha o círculo e faz rajadas de toques no centro dele. O texto do evento some logo (nos prints ele já
+     * TOQUE RÁPIDO: acha o círculo e mantém toques regulares no centro dele. O texto do evento some logo (nos prints ele já
      * não aparece com a bola ainda na tela), então o fim é decidido pela BOLA: some por ~5 leituras seguidas = acabou.
      */
-    private suspend fun ball(g: BotAccessibilityService, w: Int, h: Int) {
+    private suspend fun ball(g: BotAccessibilityService, w: Int, h: Int, deadline: Long) {
         val t0 = now()
-        // Não deixa uma detecção visual persistente prender o combate por toda a janela longa.
-        // O minigame de toque rápido normalmente termina antes disso; após 6 s o combo retoma.
-        val end = t0 + 6000
+        ballTapRemainderPct = 0
+        // O limite é compartilhado com a classificação inicial da forma.
+        val end = deadline
         var lastPt: PointF? = null
         var misses = 0
         var seen = false
+        var lastBallDetectionAt = 0L
         while (currentCoroutineContext().isActive && !paused && now() < end) {
             val bmp = cap.latest() ?: break
-            val snap = Heur.snap(bmp)
-            val p = try { snap.ball() } finally { snap.release() }
-            if (p != null) { lastPt = p; misses = 0; seen = true } else misses++
+            scanEvent(bmp)
+            watchVisualMiniGame(bmp)
+            if (chainedMiniGameReady()) break
+            // Atualiza a posição no máximo uma vez a cada ~20 ms; entre leituras continua tocando
+            // no último centro confirmado para não deixar a cadência do toque depender da detecção.
+            var p: PointF? = null
+            if (lastBallDetectionAt == 0L || now() - lastBallDetectionAt >= 20L) {
+                lastBallDetectionAt = now()
+                p = detectBall(bmp)
+                if (p != null) { lastPt = p; misses = 0; seen = true } else misses++
+            }
             if (seen && misses >= 5) break
             if (!seen && now() - t0 > 3200) break
             val t = lastPt
-            if (t == null) { delay(30); continue }
-            // Rajadas com intervalo reduzido para aproximadamente o dobro da frequência; a bola pode se mover entre leituras.
-            g.tapBurst(t.x * w, t.y * h, if (p != null) 6 else 2, 12L, 5L)
+            if (t == null) { delay(20); continue }
+            // Um toque por despacho, sem lotes/rajadas: 4 ms pressionado e 1 ms de intervalo.
+            g.tap(t.x * w, t.y * h, dur = 4L)
+            delay(1L)
         }
     }
 
-    /**
-     * PASSE O DEDO RÁPIDO: a cada quadro acha a seta, pega o CENTRO dela e arrasta ao longo da seta passando
-     * por esse centro. Repete enquanto houver seta (pode vir mais de uma, em direções diferentes). O texto do evento
-     * some logo (no print já não aparece com a seta na tela), então o fim é decidido pela SETA: some por ~0,1 s = acabou.
-     * Devolve true se achou a seta ao menos uma vez (minigame de verdade), false se foi alarme falso do texto.
-     */
+    /** PASSE O DEDO RÁPIDO: tenta pelo menos 33 arrastos individuais ao longo da seta em até 3,3 segundos. */
     private suspend fun swipeEvent(g: BotAccessibilityService): Boolean {
         val t0 = now()
-        val end = t0 + 7000
+        val end = t0 + MINIGAME_EXECUTION_LIMIT_MS
         var misses = 0
         var did = 0
         var seen = false
+        var lastArrow: Snap.Arrow? = null
+        var lastArrowCheckAt = 0L
         while (currentCoroutineContext().isActive && !paused && now() < end) {
+            val detectionWait = 20L - (now() - lastArrowCheckAt)
+            if (lastArrowCheckAt != 0L && detectionWait > 0L) delay(detectionWait)
+            if (now() >= end) break
             val bmp = cap.latest() ?: break
-            val a = Heur.arrowFast(bmp)   // recorta antes de converter: bem mais leve que o quadro todo
-            // A seta do ARREMESSAR (que vai e volta) também é azul e comprida: sem esta checagem o bot continuava arrastando
-            // nela depois que o minigame trocou. Se o texto de ARREMESSAR apareceu, sai e deixa o combate tratar.
+            lastArrowCheckAt = now()
+            val detected = Heur.arrowFast(bmp)   // recorta antes de converter: bem mais leve que o quadro todo
+            // Se o OCR reconhecer outro minigame encadeado (como ARREMESSAR), para os arrastos e devolve o controle.
             scanEvent(bmp)
+            watchVisualMiniGame(bmp)
             val evx = evScreen
-            if (evx != null && evAt > t0 + 200 && evx.has("ARREMESS")) { chainEv = true; break }
+            val nextKind = evx?.takeIf { evAt > t0 + 200 && now() - evAt in 0L..1500L }?.let(::miniOf)
+            if (nextKind != null && nextKind != MiniGameKind.SETA) { queueChainedMiniGame(nextKind); break }
             val w = bmp.width.toFloat()
             val h = bmp.height.toFloat()
-            if (a == null) {
+            val a = if (detected != null) {
+                lastArrow = detected
+                misses = 0
+                seen = true
+                detected
+            } else {
                 misses++
-                if (did == 0 && misses >= 12) break   // texto sem seta visível: não envia gesto às cegas
-                if (seen && misses >= 5) break         // já vinha achando e ela sumiu por cerca de 100 ms
-                delay(20)
-                continue
+                if (!seen && misses >= 8) break       // texto sem seta visível: não envia gesto às cegas
+                if (did >= CombatDecision.MIN_ARROW_SWIPES && misses >= 4) break
+                val cached = lastArrow
+                if (cached == null) { delay(10); continue }
+                // A animação/brilho pode esconder a seta por alguns quadros; não perde os arrastos mínimos.
+                cached
             }
-            misses = 0
-            seen = true
-            if (arrowDebug < 3) { saveDebug(bmp, "seta_ok"); arrowDebug++ }
+            if (detected != null && arrowDebug < 3) { saveDebug(bmp, "seta_ok"); arrowDebug++ }
             val cx = a.cx * w
             val cy = a.cy * h
             val lenPx = if (a.dx != 0) a.len * w else a.len * h
             val half = (lenPx * 0.6f).coerceIn(h * 0.12f, h * 0.45f)
-            // 3 arrastos seguidos na direção da seta, com duração reduzida para aproximadamente o dobro da velocidade.
-            repeat(3) {
-                if (!paused) g.swipe(
-                    (cx - a.dx * half).coerceIn(0f, w - 1), (cy - a.dy * half).coerceIn(0f, h - 1),
-                    (cx + a.dx * half).coerceIn(0f, w - 1), (cy + a.dy * half).coerceIn(0f, h - 1),
-                    27,
-                )
-            }
-            did += 2
+            val x1 = (cx - a.dx * half).coerceIn(0f, w - 1)
+            val y1 = (cy - a.dy * half).coerceIn(0f, h - 1)
+            val x2 = (cx + a.dx * half).coerceIn(0f, w - 1)
+            val y2 = (cy + a.dy * half).coerceIn(0f, h - 1)
+            // Um gesto por despacho, sem lote: 15 ms de arrasto e 2 ms de intervalo configurado.
+            val sent = !paused && g.swipe(x1, y1, x2, y2, 15L)
+            if (sent) {
+                did++
+                if (did < CombatDecision.MIN_ARROW_SWIPES && now() < end) delay(2L)
+            } else delay(2L)
         }
         return seen
     }
 
     /**
-     * Minigame de encher a barra: toques em rajada NO CÍRCULO (ponto achado pela forma; se não achar, onde ele fica no print:
+     * Minigame de encher a barra: toques individuais NO CÍRCULO (ponto achado pela forma; se não achar, onde ele fica no print:
      * ~57% da largura, ~62% da altura) até o círculo sumir (~0,75 s). O texto do evento não serve de critério: some logo.
-     * Se a forma nunca for achada (só o texto disparou), toca por 4 s no ponto padrão.
+     * Se a forma nunca for achada (só o texto disparou), toca no ponto padrão até o limite de 3,3 s.
      */
-    private suspend fun mash(g: BotAccessibilityService, w: Int, h: Int, start: PointF?) {
+    private suspend fun mash(g: BotAccessibilityService, w: Int, h: Int, start: PointF?, deadline: Long = now() + MINIGAME_EXECUTION_LIMIT_MS) {
         val t0 = now()
-        val end = t0 + 9000
+        barTapRemainderPct = 0
+        val end = deadline
         var pt = start ?: PointF(0.568f, 0.62f)
         var seen = start != null
         var misses = 0
-        var lastCheck = now()   // o 1º toque sai já; a conferência da forma só vem ~0,15 s depois (antes ela atrasava o 1º toque)
+        var lastCheck = now()   // o 1º toque sai já; a forma é reconferida em intervalos de ~20 ms
         while (currentCoroutineContext().isActive && !paused && now() < end) {
-            if (now() - lastCheck >= 150) {
+            if (now() - lastCheck >= 20) {
                 lastCheck = now()
                 val b = cap.latest()
                 if (b != null) {
+                    scanEvent(b)
+                    watchVisualMiniGame(b)
+                    if (chainedMiniGameReady()) break
                     val s = Heur.snap(b)
                     val p = try { s.barCircle() } finally { s.release() }
                     if (p != null) { pt = p; misses = 0; seen = true } else misses++
                 }
                 val el = now() - t0
-                if (el > 1000 && ((seen && misses >= 5) || (!seen && el > 4000))) break
+                if (el > 1000 && ((seen && misses >= 3) || (!seen && el > 3000))) break
             }
-            g.tapBurst(pt.x * w, pt.y * h, 6, 12L, 5L)
+            // Um toque por despacho, sem rajadas: 4 ms pressionado e 1 ms de intervalo explícito.
+            g.tap(pt.x * w, pt.y * h, dur = 4L)
+            delay(1L)
         }
     }
 
@@ -1500,7 +1911,7 @@ class Brain(
      *  2) Com 3 posições seguidas na mesma direção tira a velocidade e calcula quanto falta para chegar ao centro.
      *  3) Se ele vai PARA o centro, prevê a chegada, compensa o atraso do toque aprendido e toca.
      *     Se está se afastando, espera ele voltar (bate e volta). Se nunca achar o marcador (2,5 s), toca uma vez mesmo assim.
-     * Depois do toque mede quando o marcador cruzou o ponto branco e ajusta a antecipação salva automaticamente.
+     * Depois do toque mede quando o marcador cruzou o ponto branco e ajusta o atraso de entrada salvo automaticamente.
      */
     private suspend fun pingPong(g: BotAccessibilityService, w: Int, h: Int): Boolean {
         val k = tossDebug
@@ -1526,7 +1937,8 @@ class Brain(
         var frames = 0
         var tapped = false
         var why = ""
-        while (currentCoroutineContext().isActive && !paused && now() - t0 < 7000) {
+        val deadline = t0 + MINIGAME_EXECUTION_LIMIT_MS
+        while (currentCoroutineContext().isActive && !paused && now() < deadline) {
             val fr = cap.latestFrame()
             if (fr == null) { delay(1); continue }
             val b = fr.first
@@ -1534,6 +1946,9 @@ class Brain(
             lastBmp = b
             Perf.gap("ping_gap")
             val tf = fr.second   // horário REAL da captura do quadro (ms) quando o carimbo é confiável; senão, o de agora
+            scanEvent(b, tf)
+            watchVisualMiniGame(b)
+            if (chainedMiniGameReady()) break
             val reader = profileReader ?: Heur.PingProfileReader(b, n).also { profileReader = it }
             val prof = Perf.time("ping_profile_vertical") { reader.read(b) }
             val y = if (frames >= 1) pingMarker(prof, bg) else null
@@ -1545,17 +1960,20 @@ class Brain(
             }
             val m = ys.size
             if (m >= 3) {
-                val ta = ts[m - 3]; val tc = ts[m - 1]
-                val ya = ys[m - 3]; val yb = ys[m - 2]; val yc = ys[m - 1]
-                val span = tc - ta
-                if ((yb - ya) * (yc - yb) > 0f && span in 1L..300L) {   // mesma direção nos 3 pontos e pontos próximos no tempo
-                    val v = (yc - ya) / (span / 1000f)               // proporção da largura por segundo
+                val tc = ts[m - 1]
+                val yc = ys[m - 1]
+                // A regressão nas últimas 12 posições reduz ruído de um único quadro e
+                // informa o sentido: velocidade positiva = descendo; negativa = subindo.
+                val v = CombatDecision.pingPongVerticalVelocity(ts, ys)
+                if (v != null) {
                     val toward = (Heur.PING_CENTER_Y - yc) * v > 0f
                     if (toward && kotlin.math.abs(v) >= 0.05f) {
-                        val remaining = (Heur.PING_CENTER_Y - yc) / v - (now() - tc) / 1000f - lead / 1000f
-                        if (rec) log.append("  v=%.3f falta=%.3f s\n".format(v, remaining))
-                        if (remaining <= 0.12f) {
-                            if (remaining > 0f) delay((remaining * 1000f).toLong())
+                        val timeToCenter = (Heur.PING_CENTER_Y - yc) / v - (now() - tc) / 1000f
+                        // Toca no cruzamento previsto, descontando só o atraso medido do gesto.
+                        val tapWait = CombatDecision.pingPongTapWait(timeToCenter, lead / 1000f)
+                        if (rec) log.append("  amostras=${minOf(m, 12)} sentido=${if (v > 0f) "descendo" else "subindo"} v=%.3f falta=%.3f s toqueEm=%.3f s\n".format(v, timeToCenter, tapWait))
+                        if (tapWait <= 0.12f) {
+                            if (tapWait > 0f) delay((tapWait * 1000f).toLong())
                             tReq = now()
                             yEst = yc + v * ((tReq - tc) / 1000f)   // posição vertical prevista no instante do pedido
                             vTap = v
@@ -1569,7 +1987,7 @@ class Brain(
                     }
                 }
             }
-            if (ys.isEmpty() && now() - t0 > 2500) { why = "sem marcador"; break }
+            if (ys.isEmpty() && now() - t0 > 2000) { why = "sem marcador"; break }
         }
         // Sem marcador acompanhado e previsão de cruzamento, a frase do OCR sozinha nunca autoriza um toque.
         // Registro do acerto: depois do toque, 600 ms de quadros para ver quando o marcador cruzou o centro de verdade.
@@ -1579,7 +1997,7 @@ class Brain(
         val tj = tapJob
         if (tapped && tj != null) {
             sampled = true
-            val endAt = tReq + 600
+            val endAt = minOf(tReq + 600, deadline)
             var lb: Bitmap? = lastBmp
             while (currentCoroutineContext().isActive && !paused && now() < endAt) {
                 val fr2 = cap.latestFrame()
@@ -1602,7 +2020,8 @@ class Brain(
             }
             val error = if (cross >= 0) cross - (tReq + lead) else Long.MIN_VALUE
             if (error != Long.MIN_VALUE) {
-                // Erro positivo = tocou cedo; reduz a antecipação. Negativo = tocou tarde; aumenta. Corrige metade, limitado a 40 ms por rodada.
+                // Erro positivo = cruzou depois do toque previsto; reduz o atraso compensado para tocar mais tarde.
+                // Erro negativo = cruzou antes; aumenta a compensação para tocar mais cedo.
                 val adjustment = (error / 2).coerceIn(-40L, 40L)
                 cfg.pingLearnedLeadMs = (lead - adjustment).coerceIn(0L, 400L).toInt()
             }
@@ -1614,12 +2033,13 @@ class Brain(
         }
         if (rec) {
             lastBmp?.let { savePingCrop(it, "pp${k}_TAP") }
-            log.append("TOQUE aos ${now() - t0}ms (${why}), antecipação ${lead}ms\n")
+            log.append("TOQUE aos ${now() - t0}ms (${why}), atrasoCompensado ${lead}ms\n")
             runCatching { File(debugDir, "pingpong${k}_log_$t0.txt").writeText(log.toString()) }
         }
         if (tapped) {
             say("Ping pong: toque ($why)")
-            delay(if (sampled) 600L else 1200L)
+            val remaining = (deadline - now()).coerceAtLeast(0L)
+            delay(minOf(if (sampled) 600L else 1200L, remaining))
         } else {
             say("Ping pong sem marcador confirmado; nenhum toque enviado.")
         }
@@ -1657,12 +2077,14 @@ class Brain(
     /**
      * Os minigames da BOLINHA e da BARRA podem aparecer com texto parecido (os dois são de tocar rápido), então o texto não
      * decide qual é. Quem decide é a FORMA, lida no quadro: círculo com a barra vertical em cima = BARRA; círculo solto (que
-     * não é o da barra) = BOLINHA. Espera até 2,5 s a forma aparecer. Se nada aparecer e o gatilho foi genérico, toca no ponto da barra.
+     * não é o da barra) = BOLINHA. Dá até 2,2 s para a forma aparecer, como no fluxo validado pelos replays visuais.
      */
     private suspend fun touchGame(g: BotAccessibilityService, w: Int, h: Int, preferBar: Boolean): Boolean {
         val t0 = now()
-        val waitMs = if (preferBar) 400L else 700L   // limita a classificação inicial da bolinha para o combo retomar rápido em falso alarme
-        while (currentCoroutineContext().isActive && !paused && now() - t0 < waitMs) {
+        val deadline = t0 + MINIGAME_EXECUTION_LIMIT_MS
+        // A classificação visual e a execução compartilham o mesmo limite total de 2,5 s.
+        val waitMs = if (preferBar) 600L else 2200L
+        while (currentCoroutineContext().isActive && !paused && now() - t0 < waitMs && now() < deadline) {
             val b = cap.latest()
             if (b != null) {
                 val s = Heur.snap(b)
@@ -1670,10 +2092,16 @@ class Brain(
                 var ballPt: PointF? = null
                 try {
                     bar = s.barCircle()
-                    if (bar == null) ballPt = s.ball()   // ball() já ignora o círculo da barra
+                    if (bar == null) ballPt = Heur.ballFast(b) ?: s.ball()   // Snap.ball é fallback do replay
                 } finally { s.release() }
-                if (bar != null && cfg.barGame) { say("Minigame: barra"); mash(g, w, h, bar); return true }
-                if (ballPt != null) { say("Minigame: bolinha"); ball(g, w, h); return true }
+                if (bar != null && cfg.barGame) {
+                    say("Minigame: barra"); miniNow = "BARRA"; debugCurrentScreen = "Minigame: barra"
+                    mash(g, w, h, bar, deadline); return true
+                }
+                if (ballPt != null) {
+                    say("Minigame: bolinha"); miniNow = "TOQUE"; debugCurrentScreen = "Minigame: bolinha"
+                    ball(g, w, h, deadline); return true
+                }
             }
             delay(30)
         }

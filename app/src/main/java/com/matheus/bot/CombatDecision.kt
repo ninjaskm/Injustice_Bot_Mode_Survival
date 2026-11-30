@@ -41,6 +41,7 @@ internal data class PowerSettings(
 
 /** Tipos de minigame reconhecidos pelo texto do evento. */
 internal enum class MiniGameKind { PING_PONG, SETA, TOQUE, BARRA }
+internal enum class MiniGameRoute { PING_PONG, ARROW_SWIPE, TOUCH_SHAPE, BAR_SHAPE }
 
 /** Poder e posição normalizada na barra inferior. */
 internal enum class PowerSlot(val number: Int, val loadedIndex: Int, val blockedIndex: Int, val xFraction: Float) {
@@ -77,6 +78,63 @@ internal class PowerAttemptGuard {
 
 /** Regras determinísticas do combate. Não lê pixels e não executa gestos. */
 internal object CombatDecision {
+    const val MIN_ARROW_SWIPES = 33
+
+    /** Estima sentido e velocidade vertical pela regressão linear das últimas 12 posições válidas. */
+    fun pingPongVerticalVelocity(timesMs: List<Long>, positions: List<Float>): Float? {
+        if (timesMs.size != positions.size || positions.size < 12) return null
+        val first = positions.size - 12
+        val count = 12
+        val t0 = timesMs[first]
+        val spanMs = timesMs.last() - t0
+        if (spanMs !in 1L..700L) return null
+
+        var meanT = 0.0
+        var meanY = 0.0
+        for (i in first until positions.size) {
+            meanT += (timesMs[i] - t0) / 1000.0
+            meanY += positions[i]
+        }
+        meanT /= count
+        meanY /= count
+
+        var covariance = 0.0
+        var variance = 0.0
+        for (i in first until positions.size) {
+            val dt = (timesMs[i] - t0) / 1000.0 - meanT
+            covariance += dt * (positions[i] - meanY)
+            variance += dt * dt
+        }
+        if (variance <= 0.0) return null
+        return (covariance / variance).toFloat()
+    }
+
+    /** Agenda o toque para o cruzamento previsto, compensando apenas o atraso do gesto. */
+    fun pingPongTapWait(timeToCenterSeconds: Float, inputLeadSeconds: Float = 0f): Float =
+        timeToCenterSeconds - inputLeadSeconds
+
+    /** Um toque de poder aceito pelo serviço arma a leitura inicial de um minigame. */
+    fun shouldArmMinigame(slot: PowerSlot, gestureSent: Boolean = true): Boolean =
+        when (slot) {
+            PowerSlot.ULT, PowerSlot.SECOND, PowerSlot.FIRST -> gestureSent
+        }
+
+    /** Mapeamento único entre reconhecimento textual e o executor correto do minigame. */
+    fun minigameRoute(kind: MiniGameKind): MiniGameRoute = when (kind) {
+        MiniGameKind.PING_PONG -> MiniGameRoute.PING_PONG
+        MiniGameKind.SETA -> MiniGameRoute.ARROW_SWIPE
+        MiniGameKind.TOQUE -> MiniGameRoute.TOUCH_SHAPE
+        MiniGameKind.BARRA -> MiniGameRoute.BAR_SHAPE
+    }
+
+    /** Durante a janela após um poder, o combo cede quando OCR ou forma confirmam o minigame. */
+    fun shouldYieldComboForMinigame(powerWindowActive: Boolean, eventRecognized: Boolean, barConfirmed: Boolean): Boolean =
+        powerWindowActive && (eventRecognized || barConfirmed)
+
+    /** O OCR do minigame roda após qualquer poder; durante um minigame também detecta uma sequência encadeada. */
+    fun shouldScanMinigame(recentPower: Boolean, minigameInProgress: Boolean): Boolean =
+        recentPower || minigameInProgress
+
     /** Retorna os poderes elegíveis por prioridade. O chamador aplica cooldown e escolhe o primeiro permitido. */
     fun powerCandidates(
         reading: PowerObservation,
@@ -107,9 +165,17 @@ internal object CombatDecision {
     fun minigame(event: Screen, allowGenericBar: Boolean): MiniGameKind? = when {
         event.has("ARREMESS") -> MiniGameKind.PING_PONG
         event.has("PASSE") || event.has("DEDO") -> MiniGameKind.SETA
-        event.has("TOQUE") && event.has("RAPIDO") -> MiniGameKind.TOQUE
+        hasQuickTapCue(event) -> MiniGameKind.TOQUE
         allowGenericBar && event.has("ENCHER") && event.has("BARRA") -> MiniGameKind.BARRA
         else -> null
+    }
+
+    /** ML Kit costuma ler a fonte estreita de TOQUE RÁPIDO como "T0QUE RAPNN" em capturas pequenas. */
+    private fun hasQuickTapCue(event: Screen): Boolean {
+        val words = event.words.flatMap { TextVision.norm(it.text).split(' ') }.filter { it.isNotBlank() }
+        val toque = words.any { it.replace('0', 'O') == "TOQUE" }
+        val rapid = words.any { it.startsWith("RAP") && it.length in 4..7 }
+        return toque && rapid
     }
 
     /** Um rótulo recente de minigame ou a barra confirmada também prova que a tela ainda é de combate. */
@@ -135,4 +201,26 @@ internal object RouletteDecision {
 
     fun hasPartialCue(screen: Screen): Boolean =
         screen.hasAny("GIRE", "SORTEAR", "RODA") || screen.has("PARTIDA", yMax = 0.12f)
+}
+
+internal data class FightStartDecision(val label: String, val round: Int?)
+
+/** No lobby, o título mostra a próxima luta; lutas concluídas são sempre uma a menos que essa rodada. */
+internal object FightProgress {
+    fun completedBefore(nextRound: Int): Int? =
+        nextRound.takeIf { it in 1..999 }?.minus(1)
+}
+
+/** Número da luta mantém o contador sincronizado, mas não impede iniciar quando o botão do lobby foi reconhecido. */
+internal object LobbyDecision {
+    fun fightStart(
+        buttonLabel: String?,
+        ringVisible: Boolean,
+        strongDead: Boolean,
+        round: Int?,
+    ): FightStartDecision? {
+        if (strongDead) return null
+        val label = buttonLabel ?: if (ringVisible) "REPETIR" else return null
+        return FightStartDecision(label, round)
+    }
 }

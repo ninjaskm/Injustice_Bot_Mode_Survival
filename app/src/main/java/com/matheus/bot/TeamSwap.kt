@@ -2,9 +2,13 @@ package com.matheus.bot
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -22,6 +26,7 @@ class TeamSwap(
     private val text: TextVision,
     private val cfg: BotConfig,
     private val isPaused: () -> Boolean = { false },
+    private val backgroundScope: CoroutineScope,
     private val debug: (Bitmap, String) -> Unit,
 ) {
     /** Mensagens de progresso para o painel (o Brain liga isto ao texto do painel). */
@@ -31,6 +36,7 @@ class TeamSwap(
     var artLog: (String) -> Unit = {}
     private val artSaved = HashMap<String, Int>()
     private val artLogAt = HashMap<String, Long>()
+    private var characterPrewarmJob: Job? = null
 
     /** Altura (proporção da tela) da linha do NOME das cartas na lista de baixo. */
     private val listNameY = 0.772f
@@ -54,6 +60,10 @@ class TeamSwap(
 
     /** Acelera somente as fases do gesto de equipar; mantém cada fase acima do mínimo aceito pelo Android. */
     private fun equipGestureMs(ms: Long) = (ms / 3L).coerceAtLeast(1L)
+
+    /** Reduz apenas o tempo em movimento do dedo; manter pressionar/segurar no destino evita perder a carta. */
+    private fun dragPathMs(ms: Long, equipment: Boolean = false): Long =
+        ((if (equipment) equipGestureMs(ms) else ms) / 2.5f).toLong().coerceAtLeast(1L)
 
     // A busca de equipamento fica 15% mais lenta que o arrasto atual de equipamento (que já era 10% acima do personagem).
     // Ambos mantêm 110 ms parado no fim do gesto para a lista não ganhar impulso.
@@ -114,6 +124,8 @@ class TeamSwap(
     private val dialogOk = setOf("SIM", "CONFIRMAR", "EQUIPAR", "TROCAR", "MOVER", "SUBSTITUIR", "OK")
     /** Mantém a retomada após a substituição, sem tentar substituir o time outra vez se a equipagem falhar. */
     private var secondTeamCommitted = false
+    /** Quadro do lobby que acabou de ser confirmado ao sair da tela de equipamentos. */
+    private var confirmedLobbyFrame: Bitmap? = null
 
     private fun matches(wd: Word, t: Target) = if (t.exact) wd.text == t.key else wd.text.contains(t.key)
 
@@ -126,13 +138,13 @@ class TeamSwap(
     /** Lê primeiro a metade esquerda e só analisa a direita se nenhum alvo pendente aparecer. */
     private suspend fun readGearListBoosted(b: Bitmap, pending: List<Target>): Screen {
         var startedAt = System.nanoTime()
-        // A faixa de nome/arte da lista fica no terço inferior; reduzir altura e largura acelera o OCR.
-        val left = text.read(b, 0f, 0.59f, 0.56f, 0.92f, maxWidth = 720)
+        // Mantém o recorte inferior em duas metades, mas preserva resolução maior para os nomes pequenos das cartas.
+        val left = text.read(b, 0f, 0.59f, 0.56f, 0.92f, maxWidth = 960)
         Perf.addUs("equipment_ocr_left", (System.nanoTime() - startedAt) / 1000)
         if (pending.any { findGearName(left, it, yMin = equipLayout.stripMinY) != null }) return left
         if (pending.any { findGearCard(b, left, it, equipLayout.stripMinY, phase = 0) != null }) return left
         startedAt = System.nanoTime()
-        val right = text.read(b, 0.44f, 0.59f, 1f, 0.92f, maxWidth = 720)
+        val right = text.read(b, 0.44f, 0.59f, 1f, 0.92f, maxWidth = 960)
         Perf.addUs("equipment_ocr_right", (System.nanoTime() - startedAt) / 1000)
         return Screen(left.words + right.words)
     }
@@ -366,8 +378,7 @@ class TeamSwap(
     /**
      * Acha a carta do personagem na lista de baixo usando TEXTO + ARTE (CardArt). Devolve uma "palavra" na posição do nome da carta,
      * como o findName, então o resto do fluxo (arrastar pelo corpo da carta acima do nome) não muda.
-     *  - O texto achou a carta: no modo 2, se a arte nessa posição for claramente de OUTRA carta
-     *    (pontuação < artVeto), rejeita em todas as rodadas para não arrastar um falso positivo do OCR.
+     *  - A arte localiza uma carta provável; o nome é validado por OCR numa faixa estreita ao redor dela.
      *  - O texto NÃO achou (nome ilegível sobre arte brilhante, subtítulo não lido): a arte decide se a pontuação for >= artAccept;
      *    o nível lido e o subtítulo da versão errada ainda valem.
      * Sem referência de arte para o personagem, ou modo 0: igual ao findName.
@@ -406,7 +417,7 @@ class TeamSwap(
         artLog(msg)
     }
 
-    /** Nas paradas para analisar: grava a melhor pontuação da arte de cada personagem que falta (para calibrar artAccept/artVeto). */
+    /** Nas paradas para analisar: grava a melhor pontuação da arte de cada personagem que falta (para calibrar artAccept). */
     private fun logArtScores(b: Bitmap, list: List<Target>, done: BooleanArray, phase: Int) {
         if (cfg.artMode <= 0) return
         val parts = list.indices.filter { !done[it] && CardArt.has(list[it].key) }.mapNotNull { k ->
@@ -474,7 +485,7 @@ class TeamSwap(
      * Completa os 3 quadrados. Para cada personagem que falta:
      *  1) Primeiro só ANALISA a tela, parado. Se algum dos que faltam está na lista, arrasta (segurando) para o quadrado.
      *  2) Se não achou, 1ª rodada: arrasta a lista para a ESQUERDA, lendo a tela a cada passo, pelo tempo configurado para o tipo de lista.
-     *  3) Acabou o tempo (ou a lista parou de andar): personagens fazem as rodadas finitas; equipamentos invertem
+     *  3) Acabou o tempo configurado: personagens fazem as rodadas finitas; equipamentos invertem
      *     a direção continuamente (ping-pong), sem pausa longa, até localizar o item.
      *  4) Acabou a 3ª rodada: para, analisa e começa outra varredura se ainda faltar algo.
      * Depois de arrastar um personagem: solta e volta a ANALISAR (parado). Só marca como feito quando confirma o quadrado;
@@ -560,6 +571,18 @@ class TeamSwap(
                 if (!done[i] && inSlot(s, list[i], i, lay)) {
                     done[i] = true
                     if (dragged != i) debug(b, "quadrado${i + 1}_ja_cheio")   // diagnóstico: achou o quadrado cheio sem o bot ter arrastado
+                }
+            }
+            // Quando o slot atual confirma, pré-calcula a arte do próximo personagem em background sobre o mesmo quadro.
+            // O resultado fica no cache de CardArt para a busca normal; não altera estado, gestos nem decisão de alvo.
+            if (!lay.staysInList && cfg.artMode > 0 && dragged in list.indices && done[dragged]) {
+                val nextIndex = (dragged + 1 until list.size).firstOrNull { !done[it] }
+                val nextKey = nextIndex?.let { list[it].key }
+                if (nextKey != null && CardArt.has(nextKey)) {
+                    characterPrewarmJob?.cancel()
+                    characterPrewarmJob = backgroundScope.launch(Dispatchers.Default) {
+                        if (!isPaused()) runCatching { CardArt.best(b, nextKey) }
+                    }
                 }
             }
             // Equipamento: item ERRADO num quadrado (ex.: o Traje do Flash no quadrado do Kama) nunca conta como feito:
@@ -775,15 +798,19 @@ class TeamSwap(
                         // Se o espaço já contém um artefato, não toque nele: isso selecionava/abria o item errado.
                         // Use somente arrastos para substituir o que está equipado.
                         when (v) {
-                            0 -> g.drag(sx, sy, ex, ey, hold, move, equipGestureMs(700L + ciclo * 200L))
-                            1 -> g.dragVia(sx, sy, sx, dragFrame.height * 0.52f, ex, ey, hold, equipGestureMs(450L + ciclo * 100L), equipGestureMs(550L + ciclo * 100L), equipGestureMs(700L + ciclo * 200L))
-                            2 -> g.dragVia(sx, sy, sx, dragFrame.height * 0.56f, ex, ey, equipGestureMs(holdMs + 150L), equipGestureMs(500L + ciclo * 100L), equipGestureMs(650L + ciclo * 100L), equipGestureMs(700L + ciclo * 200L))
-                            else -> g.drag(sx, sy, ex, ey, equipGestureMs(holdMs + 250L), equipGestureMs(moveMs + 200L), equipGestureMs(900L))
+                            0 -> if (attemptCounts[i] == 1L)
+                                g.dragVia(sx, sy, sx, dragFrame.height * 0.52f, ex, ey, 500L, 240L, 240L, 1200L)
+                            else g.drag(sx, sy, ex, ey, hold, dragPathMs(move, equipment = true), equipGestureMs(700L + ciclo * 200L))
+                            1 -> g.dragVia(sx, sy, sx, dragFrame.height * 0.52f, ex, ey, hold, dragPathMs(450L + ciclo * 100L, equipment = true), dragPathMs(550L + ciclo * 100L, equipment = true), equipGestureMs(700L + ciclo * 200L))
+                            2 -> g.dragVia(sx, sy, sx, dragFrame.height * 0.56f, ex, ey, equipGestureMs(holdMs + 150L), dragPathMs(500L + ciclo * 100L, equipment = true), dragPathMs(650L + ciclo * 100L, equipment = true), equipGestureMs(700L + ciclo * 200L))
+                            else -> g.drag(sx, sy, ex, ey, equipGestureMs(holdMs + 250L), dragPathMs(moveMs + 200L, equipment = true), equipGestureMs(900L))
                         }
                     } else when (v) {
-                        0 -> g.drag(sx, sy, ex, ey, hold, move, equipGestureMs(500L + ciclo * 200L)) // segura e arrasta direto
-                        1 -> g.dragVia(sx, sy, sx, dragFrame.height * 0.52f, ex, ey, hold, equipGestureMs(400L + ciclo * 100L), equipGestureMs(500L + ciclo * 100L), equipGestureMs(500L + ciclo * 200L))
-                        2 -> g.dragVia(sx, sy, sx, dragFrame.height * 0.56f, ex, ey, hold, equipGestureMs(500L + ciclo * 100L), equipGestureMs(650L + ciclo * 100L), equipGestureMs(700L + ciclo * 200L))
+                        0 -> if (attemptCounts[i] == 1L)
+                            g.dragVia(sx, sy, sx, dragFrame.height * 0.52f, ex, ey, 500L, 240L, 240L, 1200L)
+                        else g.drag(sx, sy, ex, ey, hold, dragPathMs(move, equipment = true), equipGestureMs(500L + ciclo * 200L))
+                        1 -> g.dragVia(sx, sy, sx, dragFrame.height * 0.52f, ex, ey, hold, dragPathMs(400L + ciclo * 100L, equipment = true), dragPathMs(500L + ciclo * 100L, equipment = true), equipGestureMs(500L + ciclo * 200L))
+                        2 -> g.dragVia(sx, sy, sx, dragFrame.height * 0.56f, ex, ey, hold, dragPathMs(500L + ciclo * 100L, equipment = true), dragPathMs(650L + ciclo * 100L, equipment = true), equipGestureMs(700L + ciclo * 200L))
                         else -> { g.tap(sx, sy); delay(800L + ciclo * 200L); g.tap(ex, ey) }        // tentativa por toque, só depois dos arrastos
                     }
                     if (dispatched) {
@@ -796,7 +823,7 @@ class TeamSwap(
                     cap.latest()?.let { debug(it, "equip_tentativa${attemptCounts[i]}_${t.key}") }
                 } else if (substitutionMode && attemptCounts[i] == 1L) {
                     // Na tela de substituição, tenta primeiro um arrasto direto da carta para o espaço morto.
-                    val dispatched = g.drag(sx, sy, ex, ey, 900L, 1000L, 1100L)
+                    val dispatched = g.drag(sx, sy, ex, ey, 900L, dragPathMs(1000L), 1100L)
                     if (!dispatched) {
                         say("O Android cancelou o arrasto de ${t.label}; vou tentar novamente.")
                         delay(100)
@@ -807,12 +834,12 @@ class TeamSwap(
                     // (assim o jogo não lê como rolagem lateral) e só depois vai até o quadrado. O percurso mais lento e a
                     // espera no destino dão tempo para a carta acompanhar o dedo e o jogo registrar a soltura no slot.
                     val retry = attemptCounts[i] > 1L
-                    val dispatched = g.dragVia(
+                    val dispatched = if (retry) g.dragVia(
                         sx, sy, sx, b.height * 0.40f, ex, ey,
-                        if (retry) 1300L else dragHoldMs,
-                        if (retry) 800L else 650L,
-                        if (retry) 1100L else 850L,
-                        if (retry) 1400L else 1100L,
+                        1300L, dragPathMs(800L), dragPathMs(1100L), 1400L,
+                    ) else g.dragVia(
+                        sx, sy, sx, b.height * 0.40f, ex, ey,
+                        900L, dragPathMs(600L), dragPathMs(600L), 1200L,
                     )
                     if (!dispatched) {
                         say("O Android cancelou o arrasto de ${t.label}; vou tentar novamente.")
@@ -884,8 +911,8 @@ class TeamSwap(
             lastSig = sig
             val directionDurationSec = if (lay.staysInList) cfg.equipmentPhaseSec else cfg.phaseSec
             val directionDurationMs = directionDurationSec.coerceIn(3, 120) * 1000L
-            if (now() - phaseStart > directionDurationMs || stuck >= 3) {
-                // Fim da rodada (tempo ou fim da lista): inverte logo a direção dos equipamentos; a leitura após cada gesto
+            if (now() - phaseStart > directionDurationMs) {
+                // Fim da rodada (tempo configurado): inverte logo a direção dos equipamentos; a leitura após cada gesto
                 // já inclui o tempo curto para a lista assentar. Personagens mantêm a pausa entre rodadas.
                 val dirTxt = if (phaseDirs[phase] > 0) "direita" else "esquerda"
                 phase++
@@ -1107,6 +1134,28 @@ class TeamSwap(
             Triple(-0.04f, 0.40f, false), Triple(0.04f, 0.40f, false), Triple(0f, 0.56f, true), Triple(0f, 0.40f, false),
         )
         var tries = 0L
+        // exitToLobby já confirmou RECEBER + EQUIPE. Não bloqueia a abertura do próximo personagem
+        // repetindo OCR da tela inteira: toca no cartão conhecido e confirma a transição em quadros novos.
+        var fastLobbyFrame = confirmedLobbyFrame
+        confirmedLobbyFrame = null
+        if (fastLobbyFrame != null && !isPaused()) {
+            val b = fastLobbyFrame!!
+            fastLobbyFrame = null
+            debug(b, "equip_lobby_rapido${idx + 1}")
+            g.tap(b.width * lobbyCardX[idx.coerceIn(0, 2)], b.height * 0.48f, 40L)
+            tries++
+            val opened = waitTextAfterGesture(1800) { isPicker(it) || isDetail(it) }
+            if (opened != null) {
+                when {
+                    isPicker(opened.second) -> return opened
+                    isDetail(opened.second) -> {
+                        g.tap(opened.first.width * 0.666f, opened.first.height * 0.50f)
+                        waitTextAfterGesture(1800) { isPicker(it) }?.let { return it }
+                    }
+                }
+            }
+            // Se o toque rápido não abriu, cai no fluxo completo de leitura e tentativas alternativas abaixo.
+        }
         while (!isPaused()) {
             val cur = waitText(4000) { isPicker(it) || isDetail(it) || isLobby(it) }
             if (cur != null) {
@@ -1175,7 +1224,10 @@ class TeamSwap(
             if (b == null) { delay(200); continue }
             val footer = text.read(b, 0f, 0.78f, 1f, 1f)
             // O lobby tem CANCELAR também; confirme RECEBER + EQUIPE antes de qualquer toque para não sair dele.
-            if (footer.has("RECEBER", yMin = 0.7f) && footer.has("EQUIPE", yMin = 0.7f)) return true
+            if (footer.has("RECEBER", yMin = 0.7f) && footer.has("EQUIPE", yMin = 0.7f)) {
+                confirmedLobbyFrame = b
+                return true
+            }
             // Ao retomar de uma tela de detalhes, tocar no personagem pode revelar diretamente o resultado da luta.
             // Devolve o controle ao Brain para ele tocar AVANÇAR/CONTINUAR em vez de esperar um VOLTAR que não existe.
             if (returnOnProgressScreen && listOf("AVANCAR", "CONTINUAR", "FECHAR", "ACEITAR", "COLETAR", "RESGATAR")
@@ -1193,10 +1245,12 @@ class TeamSwap(
                 g.tap(b.width * 0.16f, b.height * 0.40f)
             } else {
                 say("Aguardando o botão de voltar da tela de equipamentos...")
-                delay(700)
+                delay(250)
                 continue
             }
-            val next = waitTextAfterGesture(1800) { nextScreen ->
+            // As transições do seletor são curtas; limita cada espera para não acumular timeouts
+            // entre o personagem atual, os detalhes e o lobby antes de abrir o próximo.
+            val next = waitTextAfterGesture(1000) { nextScreen ->
                 isTeamLobby(nextScreen) || (!detail && isEquipmentDetails(nextScreen))
             }
             if (next != null && isTeamLobby(next.second)) return true
@@ -1220,7 +1274,10 @@ class TeamSwap(
         val hits = IntArray(list.size)
         var lastFrame: Bitmap? = null
         var reads = 0
-        while (currentCoroutineContext().isActive && !isPaused() && reads < 4) {
+        // Uma oscilação isolada do OCR ou do template visual não deve apagar a leitura boa
+        // de outro quadro. Cada quadrado precisa de duas confirmações em até seis quadros;
+        // um item conhecido como errado continua invalidando imediatamente aquele quadrado.
+        while (currentCoroutineContext().isActive && !isPaused() && reads < 6) {
             val frame = cap.latestFrame()
             if (frame == null || frame.first === lastFrame) { delay(20); continue }
             lastFrame = frame.first
@@ -1232,7 +1289,11 @@ class TeamSwap(
                     (wrong == null && EquipmentArt.matches(frame.first, list[i].artKey ?: list[i].key, lay.slotX[i]))
                 // Ocupação sem nome reconhecido é inconclusiva: não autoriza sair com um possível item errado.
                 val acceptable = wrong == null && matchesExpected
-                hits[i] = if (acceptable) (hits[i] + 1).coerceAtMost(2) else (hits[i] - 1).coerceAtLeast(0)
+                hits[i] = when {
+                    wrong != null -> 0
+                    acceptable -> (hits[i] + 1).coerceAtMost(2)
+                    else -> hits[i]
+                }
             }
             if (hits.all { it >= 2 }) return true
             delay(50)
@@ -1354,12 +1415,10 @@ class TeamSwap(
                 if (picker == null) {
                     if (isPaused()) return "Equipamento pausado"
                     say("Não reconheci a tela de equipamentos; vou tentar de novo.")
-                    delay(1200)
+                    delay(500)
                     continue
                 }
-                // Pequena pausa para a animação da página/lista de equipamentos terminar antes da leitura inicial.
-                delay(250L)
-                // Confirma que a lista estabilizou; há limite para não travar a equipagem se o OCR oscilar.
+                // A checagem abaixo já aguarda quadros novos e a lista estabilizar; não acrescenta pausa fixa antes dela.
                 waitEquipmentListReady()
                 var equipped = false
                 while (!equipped && !isPaused()) {
