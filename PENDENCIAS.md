@@ -1,6 +1,6 @@
 # Estado e pendências do bot
 
-Checkpoint de referência: **v0.166**, conforme o APK gerado em 29/11/2026. Os itens abaixo refletem o comportamento relatado pelo usuário; ainda precisam de validação em jogo após cada correção.
+Checkpoint de referência: **v0.167**, conforme o APK gerado em 29/11/2026. Os itens abaixo refletem o comportamento relatado pelo usuário; ainda precisam de validação em jogo após cada correção.
 
 ## Funcionando segundo o usuário
 
@@ -18,7 +18,7 @@ Checkpoint de referência: **v0.166**, conforme o APK gerado em 29/11/2026. Os i
 - **Equipe 2:** removida a Armadura LexCorp duplicada; o Caçador agora recebe o Capacete Divino e a armadura fica no Batman. Validar em jogo se os três itens de cada personagem permanecem equipados.
 - **Troca de personagem no lobby:** a v0.163 reaproveita a captura do lobby já confirmado e tenta abrir o próximo personagem antes de uma nova leitura integral; a leitura da transição ocorre em quadros novos, com o fluxo antigo como fallback. A pausa entre tentativas caiu para 500 ms. Validar em jogo se reduz a demora sem tocar no cartão errado.
 - **Rolagem de equipamentos:** o trecho em cada direção aumentou de 25 s para 30 s antes de inverter. Ainda conferir em jogo se a janela maior permite identificar todos os equipamentos disponíveis.
-- **Minigames:** a espera fixa de classificação após o toque no poder caiu de 700 ms para 350 ms; OCR continua acontecendo em paralelo e pode interromper antes se reconhecer o aviso. Validar se reduziu o atraso sem retomar o combo cedo demais.
+- **Minigames:** a espera fixa de classificação após o toque no poder caiu de 700 ms para 350 ms; OCR continua acontecendo em paralelo e pode interromper antes se reconhecer o aviso. Todos os quatro executores agora compartilham um limite total de 2,5 s, incluindo identificação da forma e pós-toque do ping pong. Validar no jogo.
 - **Temporizador do especial:** contagem exibida ou medida ainda falha.
 - **Ping pong:** reconhecido, mas não executa como esperado.
 - **Número da luta:** corrigida a corrida que apagava o resultado visual pronto antes de consumi-lo; leituras agora exigem três quadros novos e uma classificação transitória como DESCONHECIDA não cancela a janela armada no lobby. Validar em jogo, inclusive lutas 10–13.

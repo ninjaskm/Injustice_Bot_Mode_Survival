@@ -22,6 +22,7 @@ import kotlin.random.Random
 private enum class MenuPrep { CONTINUAR, LOBBY_SOBREVIVENCIA }
 private enum class RoulettePermit { SCREEN_RECOGNIZED, LUTAR_PREINIT }
 private const val MINIGAME_CLASSIFICATION_GRACE_MS = 350L
+private const val MINIGAME_EXECUTION_LIMIT_MS = 2500L
 data class BrainDebugSnapshot(val currentScreen: String, val expectedScreen: String, val attempt: String)
 
 private enum class Sc { COMBATE, AVANCAR, CONTINUAR, FECHAR, CONFIRMA, ZONA_FANTASMA, LOBBY_MORTO, LOBBY_VIVO, ROLETA, HOME, EQUIPE_VAZIA, DETALHE, EQUIPAMENTO, DESCONHECIDA }
@@ -1651,11 +1652,11 @@ class Brain(
      * TOQUE RÁPIDO: acha o círculo e mantém toques regulares no centro dele. O texto do evento some logo (nos prints ele já
      * não aparece com a bola ainda na tela), então o fim é decidido pela BOLA: some por ~5 leituras seguidas = acabou.
      */
-    private suspend fun ball(g: BotAccessibilityService, w: Int, h: Int) {
+    private suspend fun ball(g: BotAccessibilityService, w: Int, h: Int, deadline: Long) {
         val t0 = now()
         ballTapRemainderPct = 0
-        // Limita o tempo de execução para o combo retomar mesmo se a forma persistir na captura.
-        val end = t0 + 3300
+        // O limite é compartilhado com a classificação inicial da forma.
+        val end = deadline
         var lastPt: PointF? = null
         var misses = 0
         var seen = false
@@ -1686,7 +1687,7 @@ class Brain(
     /** PASSE O DEDO RÁPIDO: tenta pelo menos 33 arrastos individuais ao longo da seta em até 3,3 segundos. */
     private suspend fun swipeEvent(g: BotAccessibilityService): Boolean {
         val t0 = now()
-        val end = t0 + 3300
+        val end = t0 + MINIGAME_EXECUTION_LIMIT_MS
         var misses = 0
         var did = 0
         var seen = false
@@ -1745,10 +1746,10 @@ class Brain(
      * ~57% da largura, ~62% da altura) até o círculo sumir (~0,75 s). O texto do evento não serve de critério: some logo.
      * Se a forma nunca for achada (só o texto disparou), toca no ponto padrão até o limite de 3,3 s.
      */
-    private suspend fun mash(g: BotAccessibilityService, w: Int, h: Int, start: PointF?) {
+    private suspend fun mash(g: BotAccessibilityService, w: Int, h: Int, start: PointF?, deadline: Long = now() + MINIGAME_EXECUTION_LIMIT_MS) {
         val t0 = now()
         barTapRemainderPct = 0
-        val end = t0 + 3300
+        val end = deadline
         var pt = start ?: PointF(0.568f, 0.62f)
         var seen = start != null
         var misses = 0
@@ -1807,7 +1808,8 @@ class Brain(
         var frames = 0
         var tapped = false
         var why = ""
-        while (currentCoroutineContext().isActive && !paused && now() - t0 < 4000) {
+        val deadline = t0 + MINIGAME_EXECUTION_LIMIT_MS
+        while (currentCoroutineContext().isActive && !paused && now() < deadline) {
             val fr = cap.latestFrame()
             if (fr == null) { delay(1); continue }
             val b = fr.first
@@ -1856,7 +1858,7 @@ class Brain(
                     }
                 }
             }
-            if (ys.isEmpty() && now() - t0 > 2500) { why = "sem marcador"; break }
+            if (ys.isEmpty() && now() - t0 > 2000) { why = "sem marcador"; break }
         }
         // Sem marcador acompanhado e previsão de cruzamento, a frase do OCR sozinha nunca autoriza um toque.
         // Registro do acerto: depois do toque, 600 ms de quadros para ver quando o marcador cruzou o centro de verdade.
@@ -1866,7 +1868,7 @@ class Brain(
         val tj = tapJob
         if (tapped && tj != null) {
             sampled = true
-            val endAt = minOf(tReq + 600, t0 + 4000)
+            val endAt = minOf(tReq + 600, deadline)
             var lb: Bitmap? = lastBmp
             while (currentCoroutineContext().isActive && !paused && now() < endAt) {
                 val fr2 = cap.latestFrame()
@@ -1907,7 +1909,8 @@ class Brain(
         }
         if (tapped) {
             say("Ping pong: toque ($why)")
-            delay(if (sampled) 600L else 1200L)
+            val remaining = (deadline - now()).coerceAtLeast(0L)
+            delay(minOf(if (sampled) 600L else 1200L, remaining))
         } else {
             say("Ping pong sem marcador confirmado; nenhum toque enviado.")
         }
@@ -1949,9 +1952,10 @@ class Brain(
      */
     private suspend fun touchGame(g: BotAccessibilityService, w: Int, h: Int, preferBar: Boolean): Boolean {
         val t0 = now()
-        // Reaproveita a janela dos commits com replay visual: a animação pode demorar a mostrar a forma após o texto.
+        val deadline = t0 + MINIGAME_EXECUTION_LIMIT_MS
+        // A classificação visual e a execução compartilham o mesmo limite total de 2,5 s.
         val waitMs = if (preferBar) 600L else 2200L
-        while (currentCoroutineContext().isActive && !paused && now() - t0 < waitMs) {
+        while (currentCoroutineContext().isActive && !paused && now() - t0 < waitMs && now() < deadline) {
             val b = cap.latest()
             if (b != null) {
                 val s = Heur.snap(b)
@@ -1963,11 +1967,11 @@ class Brain(
                 } finally { s.release() }
                 if (bar != null && cfg.barGame) {
                     say("Minigame: barra"); miniNow = "BARRA"; debugCurrentScreen = "Minigame: barra"
-                    mash(g, w, h, bar); return true
+                    mash(g, w, h, bar, deadline); return true
                 }
                 if (ballPt != null) {
                     say("Minigame: bolinha"); miniNow = "TOQUE"; debugCurrentScreen = "Minigame: bolinha"
-                    ball(g, w, h); return true
+                    ball(g, w, h, deadline); return true
                 }
             }
             delay(30)

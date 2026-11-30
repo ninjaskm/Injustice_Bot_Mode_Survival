@@ -38,16 +38,16 @@ Na tela “CRIE SUA EQUIPE”, o bot arrasta os três personagens e toca no lado
 
 ## 3. Combate e tempos atuais
 
-Referência do código da **v0.166**:
+Referência do código da **v0.167**:
 
 | Ação | Comportamento |
 |---|---|
 | Combo | 8 arrastos individuais por ciclo de 2 s; cada arrasto dura 180 ms, começa a cada 250 ms e vai da direita para a esquerda. Não agrupa gestos; um arrasto cancelado é descartado sem encerrar o combo. |
 | Interrupções do combo | Confere poderes entre gestos; sondagens pequenas procuram Zona Fantasma e AVANÇAR a cada 150 ms. |
-| Bolinha | Até 3,3 s; toque de 4 ms, intervalo de 1 ms e atualização da posição a cada ~20 ms. |
-| Barra | Até 3,3 s; toque de 4 ms, intervalo de 1 ms e conferência da forma a cada ~20 ms. |
-| Seta | Até 3,3 s; arrasto de 15 ms, intervalo de 2 ms, leitura a cada ~20 ms e mínimo de 33 arrastos. |
-| Ping pong | Até 4 s; acompanha cada quadro novo capturado e tenta prever o cruzamento do marcador. |
+| Bolinha | Até 2,5 s no total, incluindo a procura inicial da forma; toque de 4 ms, intervalo de 1 ms e atualização da posição a cada ~20 ms. |
+| Barra | Até 2,5 s no total, incluindo a procura inicial da forma; toque de 4 ms, intervalo de 1 ms e conferência da forma a cada ~20 ms. |
+| Seta | Até 2,5 s; arrasto de 15 ms, intervalo de 2 ms, leitura a cada ~20 ms e mínimo de 33 arrastos. |
+| Ping pong | Até 2,5 s no total, incluindo leitura após o toque; acompanha cada quadro novo capturado e tenta prever o cruzamento do marcador. |
 | Número da luta | Usa moldes visuais do número no título; precisa de três leituras concordantes em quadros novos. Se não houver confiança em até 4 s, o ciclo normal prossegue sem atualizar o contador pelo palpite. |
 
 Após tocar em um poder, o combo aguarda no máximo 350 ms pela classificação inicial do minigame; o vigia lê o aviso em paralelo e pode interromper assim que reconhecê-lo.
@@ -95,6 +95,6 @@ Há testes unitários de decisão e testes instrumentados de replay visual em `a
 ## 7. Documentos relacionados
 
 - [CONTEXTO.md](CONTEXTO.md): regras estáveis e referência a imagens externas.
-- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.166, funcionamento relatado e falhas a investigar.
+- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.167, funcionamento relatado e falhas a investigar.
 
 Se houver divergência, o código é a fonte de verdade para o comportamento executado; confirme qualquer mudança nos arquivos indicados na seção 6.
