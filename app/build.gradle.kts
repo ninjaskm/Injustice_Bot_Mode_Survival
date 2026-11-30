@@ -10,8 +10,8 @@ android {
         applicationId = "com.matheus.bot"
         minSdk = 30
         targetSdk = 35
-        versionCode = 64
-        versionName = "0.163"
+        versionCode = 65
+        versionName = "0.164"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a") }
     }

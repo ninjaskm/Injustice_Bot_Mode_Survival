@@ -110,7 +110,7 @@ class MainActivity : ComponentActivity() {
         val eArtAccept = num(cfg.artAccept)
         label("Montagem de times: segundos arrastando para um lado antes de inverter (3 a 120; padrão 25)")
         val ePhase = num(cfg.phaseSec)
-        label("Equipamentos: segundos arrastando para um lado antes de inverter (3 a 120; padrão 25)")
+        label("Equipamentos: segundos arrastando para um lado antes de inverter (3 a 120; padrão 30)")
         val eEquipmentPhase = num(cfg.equipmentPhaseSec)
         label("Poder 2 primeiro; ult 3 só com X no poder 2; poder 1 segue o tempo apenas sem X")
         val cPower1 = CheckBox(this).apply { text = "Usar poder 1"; isChecked = cfg.usePower1 }
@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
             cfg.artMode = (eArtMode.text.toString().toIntOrNull() ?: 2).coerceIn(0, 2)
             cfg.artAccept = (eArtAccept.text.toString().toIntOrNull() ?: 50).coerceIn(10, 99)
             cfg.phaseSec = (ePhase.text.toString().toIntOrNull() ?: 25).coerceIn(3, 120)
-            cfg.equipmentPhaseSec = (eEquipmentPhase.text.toString().toIntOrNull() ?: 25).coerceIn(3, 120)
+            cfg.equipmentPhaseSec = (eEquipmentPhase.text.toString().toIntOrNull() ?: 30).coerceIn(3, 120)
             cfg.usePower1 = cPower1.isChecked
             cfg.usePower2 = cPower2.isChecked
             cfg.usePower3 = cPower3.isChecked

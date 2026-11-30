@@ -34,6 +34,12 @@ class BotConfig(ctx: Context) {
             if (p.getInt("phaseSec", 17) == 17) edit.putInt("phaseSec", 25)
             edit.putBoolean("phaseSec25DefaultApplied", true).apply()
         }
+        // Aumenta em 5 s cada trecho da busca de equipamentos antes de inverter; preserva outro valor personalizado.
+        if (!p.getBoolean("equipmentPhase30DefaultApplied", false)) {
+            val edit = p.edit()
+            if (p.getInt("equipmentPhaseSec", 25) == 25) edit.putInt("equipmentPhaseSec", 30)
+            edit.putBoolean("equipmentPhase30DefaultApplied", true).apply()
+        }
         // A antecipação antiga foi aprendida para movimento horizontal; descarta só esse valor ao mudar para rastreio vertical.
         if (!p.getBoolean("pingVerticalTimingApplied", false)) {
             p.edit().putInt("pingLearnedLeadMs", -1).putBoolean("pingVerticalTimingApplied", true).apply()
@@ -134,6 +140,6 @@ class BotConfig(ctx: Context) {
 
     /** Equipamentos: segundos arrastando para um lado antes de inverter a busca ping-pong. */
     var equipmentPhaseSec: Int
-        get() = p.getInt("equipmentPhaseSec", 25)
+        get() = p.getInt("equipmentPhaseSec", 30)
         set(v) = p.edit().putInt("equipmentPhaseSec", v).apply()
 }
