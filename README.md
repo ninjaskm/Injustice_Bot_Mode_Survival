@@ -38,7 +38,7 @@ Na tela “CRIE SUA EQUIPE”, o bot arrasta os três personagens e toca no lado
 
 ## 3. Combate e tempos atuais
 
-Referência do código da **v0.162**:
+Referência do código da **v0.163**:
 
 | Ação | Comportamento |
 |---|---|
@@ -93,6 +93,6 @@ Há testes unitários de decisão e testes instrumentados de replay visual em `a
 ## 7. Documentos relacionados
 
 - [CONTEXTO.md](CONTEXTO.md): regras estáveis e referência a imagens externas.
-- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.162, funcionamento relatado e falhas a investigar.
+- [PENDENCIAS.md](PENDENCIAS.md): checkpoint v0.163, funcionamento relatado e falhas a investigar.
 
 Se houver divergência, o código é a fonte de verdade para o comportamento executado; confirme qualquer mudança nos arquivos indicados na seção 6.

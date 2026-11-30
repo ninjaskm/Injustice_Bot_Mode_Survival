@@ -118,6 +118,8 @@ class TeamSwap(
     private val dialogOk = setOf("SIM", "CONFIRMAR", "EQUIPAR", "TROCAR", "MOVER", "SUBSTITUIR", "OK")
     /** Mantém a retomada após a substituição, sem tentar substituir o time outra vez se a equipagem falhar. */
     private var secondTeamCommitted = false
+    /** Quadro do lobby que acabou de ser confirmado ao sair da tela de equipamentos. */
+    private var confirmedLobbyFrame: Bitmap? = null
 
     private fun matches(wd: Word, t: Target) = if (t.exact) wd.text == t.key else wd.text.contains(t.key)
 
@@ -1115,6 +1117,28 @@ class TeamSwap(
             Triple(-0.04f, 0.40f, false), Triple(0.04f, 0.40f, false), Triple(0f, 0.56f, true), Triple(0f, 0.40f, false),
         )
         var tries = 0L
+        // exitToLobby já confirmou RECEBER + EQUIPE. Não bloqueia a abertura do próximo personagem
+        // repetindo OCR da tela inteira: toca no cartão conhecido e confirma a transição em quadros novos.
+        var fastLobbyFrame = confirmedLobbyFrame
+        confirmedLobbyFrame = null
+        if (fastLobbyFrame != null && !isPaused()) {
+            val b = fastLobbyFrame!!
+            fastLobbyFrame = null
+            debug(b, "equip_lobby_rapido${idx + 1}")
+            g.tap(b.width * lobbyCardX[idx.coerceIn(0, 2)], b.height * 0.48f, 40L)
+            tries++
+            val opened = waitTextAfterGesture(1800) { isPicker(it) || isDetail(it) }
+            if (opened != null) {
+                when {
+                    isPicker(opened.second) -> return opened
+                    isDetail(opened.second) -> {
+                        g.tap(opened.first.width * 0.666f, opened.first.height * 0.50f)
+                        waitTextAfterGesture(1800) { isPicker(it) }?.let { return it }
+                    }
+                }
+            }
+            // Se o toque rápido não abriu, cai no fluxo completo de leitura e tentativas alternativas abaixo.
+        }
         while (!isPaused()) {
             val cur = waitText(4000) { isPicker(it) || isDetail(it) || isLobby(it) }
             if (cur != null) {
@@ -1183,7 +1207,10 @@ class TeamSwap(
             if (b == null) { delay(200); continue }
             val footer = text.read(b, 0f, 0.78f, 1f, 1f)
             // O lobby tem CANCELAR também; confirme RECEBER + EQUIPE antes de qualquer toque para não sair dele.
-            if (footer.has("RECEBER", yMin = 0.7f) && footer.has("EQUIPE", yMin = 0.7f)) return true
+            if (footer.has("RECEBER", yMin = 0.7f) && footer.has("EQUIPE", yMin = 0.7f)) {
+                confirmedLobbyFrame = b
+                return true
+            }
             // Ao retomar de uma tela de detalhes, tocar no personagem pode revelar diretamente o resultado da luta.
             // Devolve o controle ao Brain para ele tocar AVANÇAR/CONTINUAR em vez de esperar um VOLTAR que não existe.
             if (returnOnProgressScreen && listOf("AVANCAR", "CONTINUAR", "FECHAR", "ACEITAR", "COLETAR", "RESGATAR")
@@ -1371,7 +1398,7 @@ class TeamSwap(
                 if (picker == null) {
                     if (isPaused()) return "Equipamento pausado"
                     say("Não reconheci a tela de equipamentos; vou tentar de novo.")
-                    delay(1200)
+                    delay(500)
                     continue
                 }
                 // A checagem abaixo já aguarda quadros novos e a lista estabilizar; não acrescenta pausa fixa antes dela.
